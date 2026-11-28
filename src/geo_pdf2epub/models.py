@@ -51,6 +51,7 @@ class Paragraph:
     text: str
     page: int  # page where the paragraph starts
     kind: ParagraphKind = ParagraphKind.TEXT
+    font_size: float = 0.0  # of its first line; tells heading levels apart
 
 
 @dataclass(frozen=True, slots=True)

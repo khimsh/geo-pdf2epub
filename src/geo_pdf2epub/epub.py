@@ -88,7 +88,11 @@ def _chapter_html(
 
         return FOOTNOTE_REF.sub(link, escape(text))
 
-    parts = [f"<h1>{escape(chapter.title)}</h1>"]
+    # A section that opens with its own headings (a title page) needs no h1.
+    starts_with_heading = bool(chapter.paragraphs) and (
+        chapter.paragraphs[0].kind == ParagraphKind.HEADING
+    )
+    parts = [] if starts_with_heading else [f"<h1>{escape(chapter.title)}</h1>"]
     for paragraph in chapter.paragraphs:
         match paragraph.kind:
             case ParagraphKind.SCENE_BREAK:

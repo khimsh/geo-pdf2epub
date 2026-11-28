@@ -12,22 +12,29 @@ from geo_pdf2epub.pipeline import convert
 from geo_pdf2epub.report import format_report
 
 
+def all_chapters(z: zipfile.ZipFile) -> str:
+    return "".join(
+        z.read(n).decode() for n in sorted(z.namelist()) if "/chapter_" in n
+    )
+
+
 def test_convert_makes_epub_with_cover(sample_pdf: bytes) -> None:
     result = convert(sample_pdf, title="ზღვის ხმა", author="ავტორი")
     with zipfile.ZipFile(io.BytesIO(result.epub)) as z:
         names = z.namelist()
         assert names[0] == "mimetype"  # EPUB spec: must be the first entry
         assert "EPUB/cover.jpg" in names
-        chapter = z.read("EPUB/chapter_001.xhtml").decode()
-    assert "ნელა წამოდგა." in chapter
-    assert "მოთხრობა" not in chapter  # cover page text is not in the body
+        text = all_chapters(z)
+    assert "ნელა წამოდგა." in text
+    assert "მოთხრობა" not in text  # cover page text is not in the body
+    assert "<h1>თავი პირველი</h1>" in text
 
 
 def test_convert_without_cover(sample_pdf: bytes) -> None:
     result = convert(sample_pdf, title="t", cover_page=None)
     with zipfile.ZipFile(io.BytesIO(result.epub)) as z:
         assert "EPUB/cover.jpg" not in z.namelist()
-        assert "მოთხრობა" in z.read("EPUB/chapter_001.xhtml").decode()
+        assert "მოთხრობა" in all_chapters(z)
 
 
 def test_report_format() -> None:

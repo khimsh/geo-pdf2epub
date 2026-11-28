@@ -76,9 +76,10 @@ def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]
     A new paragraph starts when the line is indented, follows a short line,
     or changes font size. In books that don't indent paragraphs, a line
     starting with a dialogue dash also starts one (in books that do, an
-    unindented dash is a mid-paragraph "–" that wrapped to the line start). A large vertical gap
-    or a line like "* * *" becomes a SCENE_BREAK; larger-than-body lines
-    become HEADINGs. An unindented paragraph at the top of a page in a book
+    unindented dash is a mid-paragraph "–" that wrapped to the line start).
+    A large vertical gap or a line like "* * *" becomes a SCENE_BREAK;
+    larger-than-body lines become HEADINGs, and a heading that wraps onto
+    a second line stays one heading. An unindented paragraph at the top of a page in a book
     that indents paragraphs may be a scene break hidden by the page break,
     so it gets a Note.
 
@@ -118,7 +119,15 @@ def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]
         if gap and kind == ParagraphKind.TEXT and paras and paras[-1].kind == ParagraphKind.TEXT:
             scene_break(line.page)
 
-        starts_new = (
+        heading_continues = (
+            kind == ParagraphKind.HEADING
+            and prev is not None
+            and paras[-1].kind == ParagraphKind.HEADING
+            and not new_page
+            and abs(line.font_size - prev.font_size) < 0.5
+            and line.y0 - prev.y0 <= 2 * line.font_size
+        )
+        starts_new = not heading_continues and (
             prev is None
             or gap
             or layout.indented(line)
@@ -145,7 +154,9 @@ def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]
                         decision="unindented paragraph at page top: possible scene break, kept as paragraph",
                     )
                 )
-            paras.append(Paragraph(text=text, page=line.page, kind=kind))
+            paras.append(
+                Paragraph(text=text, page=line.page, kind=kind, font_size=line.font_size)
+            )
         else:
             paras[-1].text, note = dehyphenator.join(paras[-1].text, text, line.page)
             if note:

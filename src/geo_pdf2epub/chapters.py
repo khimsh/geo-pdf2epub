@@ -2,7 +2,35 @@
 
 from __future__ import annotations
 
-from .models import Chapter, Footnote, Note, Paragraph, footnote_ref
+import re
+from collections import Counter
+
+from .models import (
+    Chapter,
+    Footnote,
+    Note,
+    NoteKind,
+    Paragraph,
+    ParagraphKind,
+    footnote_ref,
+)
+
+# "თავი I", "თავი 12", "თავი პირველი", "ნაწილი მეორე", "I", "12", "ეპილოგი".
+_CHAPTER_TEXT = re.compile(
+    r"(?:(?:თავი|ნაწილი|წიგნი)\s+\S+.*|[IVXLC]+\.?|\d{1,3}\.?|პროლოგი|ეპილოგი)",
+    re.IGNORECASE,
+)
+
+
+def _chapter_size(headings: list[Paragraph]) -> float | None:
+    """The heading font size that repeats most: the chapter level.
+
+    A size seen only once is a title page or a one-off, not a chapter level.
+    Ties go to the larger size (chapters outrank sections).
+    """
+    sizes = Counter(round(p.font_size, 1) for p in headings)
+    repeated = [(n, size) for size, n in sizes.items() if n >= 2]
+    return max(repeated)[1] if repeated else None
 
 
 def split_chapters(
@@ -12,17 +40,69 @@ def split_chapters(
 ) -> tuple[list[Chapter], list[Note]]:
     """Group paragraphs under chapter headings.
 
-    TODO (milestone 6). Signals for a heading:
-    - text like "თავი I" / "თავი პირველი" / a lone Roman numeral
-    - larger font or centered line (the paragraph stage can mark these
-      as ParagraphKind.HEADING using RawLine.font_size / x positions)
-    - often at the top of a new page
-
-    Placeholder: the whole book is one chapter.
+    A HEADING paragraph starts a chapter when it has the chapter font size
+    (see `_chapter_size`) or chapter-like text ("თავი I"). Other headings
+    stay inside their chapter. Paragraphs before the first chapter (a title
+    page, a dedication) become an opening section named `default_title`.
+    Scene breaks right after a heading are dropped.
     """
-    chapters = [Chapter(title=default_title, paragraphs=list(paragraphs))]
+    headings = [p for p in paragraphs if p.kind == ParagraphKind.HEADING]
+    level = _chapter_size(headings)
+    notes: list[Note] = []
+
+    def starts_chapter(p: Paragraph) -> bool:
+        if p.kind != ParagraphKind.HEADING:
+            return False
+        by_size = level is not None and abs(p.font_size - level) < 0.3
+        by_text = _CHAPTER_TEXT.fullmatch(p.text.strip()) is not None
+        if by_size and not by_text:
+            notes.append(
+                Note(
+                    page=p.page,
+                    kind=NoteKind.HEADING,
+                    context=p.text,
+                    decision=f"chapter: same size as other chapter headings ({level}pt)",
+                )
+            )
+        return by_size or by_text
+
+    chapters: list[Chapter] = []
+    front: list[Paragraph] = []
+    for p in paragraphs:
+        if starts_chapter(p):
+            chapters.append(Chapter(title=p.text.strip()))
+            continue
+        current = chapters[-1].paragraphs if chapters else front
+        if p.kind == ParagraphKind.SCENE_BREAK and not current:
+            continue  # nothing to separate yet
+        if p.kind == ParagraphKind.HEADING:
+            notes.append(
+                Note(
+                    page=p.page,
+                    kind=NoteKind.HEADING,
+                    context=p.text,
+                    decision="heading kept inside "
+                    + ("the opening section" if not chapters else "its chapter"),
+                )
+            )
+        current.append(p)
+
+    if not chapters:
+        if paragraphs:
+            notes.append(
+                Note(
+                    page=paragraphs[0].page,
+                    kind=NoteKind.HEADING,
+                    context=default_title,
+                    decision="no chapter headings found: the book is one chapter",
+                )
+            )
+        chapters = [Chapter(title=default_title, paragraphs=front)]
+    elif front:
+        chapters.insert(0, Chapter(title=default_title, paragraphs=front))
+
     attach_footnotes(chapters, footnotes or [])
-    return chapters, []
+    return chapters, notes
 
 
 def attach_footnotes(chapters: list[Chapter], footnotes: list[Footnote]) -> None:

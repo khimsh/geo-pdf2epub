@@ -173,3 +173,17 @@ def test_unindented_dash_continues_paragraph_in_indented_book() -> None:
         " ასეთი ბინარია, როგორიც გვგონია, – ამბობს ვიბეკე.",
         "– შენ?",
     ]
+
+
+def test_wrapped_heading_stays_one_heading() -> None:
+    page = (
+        Page()
+        .add("თავი", size=18, x0=170, short=True)
+        .add("პირველი", size=18, x0=160, short=True)
+        .add("ტექსტი იწყება", indent=True)
+        .add("და გრძელდება", short=False)
+        .add("და მთავრდება.", short=True)
+    )
+    paras, _ = build_paragraphs(page.lines)
+    assert kinds_texts(paras)[0] == ("heading", "თავი პირველი")
+    assert paras[0].font_size == 18
