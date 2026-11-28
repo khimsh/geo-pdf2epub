@@ -8,6 +8,7 @@ from typing import Annotated
 import typer
 
 from . import extract, pipeline
+from .metadata import Metadata
 from .models import BOLD_OFF, BOLD_ON, ITALIC_OFF, ITALIC_ON, RawLine, lines_from_json, lines_to_json
 from .report import format_report
 
@@ -47,8 +48,19 @@ def convert(
         ),
     ],
     output: Annotated[Path | None, typer.Option("--output", "-o")] = None,
-    title: Annotated[str | None, typer.Option(help="Defaults to the file name.")] = None,
-    author: Annotated[str | None, typer.Option()] = None,
+    title: Annotated[
+        str | None, typer.Option(help="Default: from the title page or file name.")
+    ] = None,
+    author: Annotated[
+        str | None, typer.Option(help="Default: from the title page or file name.")
+    ] = None,
+    translator: Annotated[
+        str | None, typer.Option(help="Default: from 'თარგმნა …' on the title page.")
+    ] = None,
+    publisher: Annotated[str | None, typer.Option()] = None,
+    date: Annotated[str | None, typer.Option(help="Publication date: 2024 or 2024-03-30.")] = None,
+    isbn: Annotated[str | None, typer.Option()] = None,
+    description: Annotated[str | None, typer.Option()] = None,
     cover_page: Annotated[
         int, typer.Option(help="1-based page rendered as the cover.")
     ] = 1,
@@ -56,19 +68,27 @@ def convert(
 ) -> None:
     """Convert to EPUB and write a report of uncertain decisions."""
     output = output or source.with_suffix(".epub")
-    title = title or source.stem
+    meta = Metadata(
+        title=title,
+        author=author,
+        translator=translator,
+        publisher=publisher,
+        date=date,
+        isbn=isbn,
+        description=description,
+    )
 
     if source.suffix.lower() == ".json":
         result = pipeline.convert_lines(
             lines_from_json(source.read_text(encoding="utf-8")),
-            title=title,
-            author=author,
+            meta=meta,
+            filename=source.stem,
         )
     else:
         result = pipeline.convert(
             source.read_bytes(),
-            title=title,
-            author=author,
+            meta=meta,
+            filename=source.stem,
             cover_page=None if no_cover else cover_page - 1,
         )
 

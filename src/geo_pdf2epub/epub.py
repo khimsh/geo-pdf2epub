@@ -9,6 +9,7 @@ from html import escape
 
 from ebooklib import epub
 
+from .metadata import Metadata
 from .models import (
     BOLD_OFF,
     BOLD_ON,
@@ -83,17 +84,28 @@ def build_epub(
     chapters: list[Chapter],
     *,
     title: str,
-    author: str | None = None,
-    language: str = "ka",
+    meta: Metadata | None = None,
     cover_jpeg: bytes | None = None,
-    identifier: str | None = None,
 ) -> bytes:
+    meta = meta or Metadata(title=title)
     book = epub.EpubBook()
-    book.set_identifier(identifier or f"geo-pdf2epub:{title}")
+    book.set_identifier(meta.identifier())
     book.set_title(title)
-    book.set_language(language)
-    if author:
-        book.add_author(author)
+    book.set_language(meta.language)
+    if meta.author:
+        book.add_author(meta.author, role="aut", uid="author")
+    if meta.translator:
+        # EPUB 3: a contributor with a MARC relator role refining it.
+        book.add_metadata("DC", "contributor", meta.translator, {"id": "translator"})
+        book.add_metadata(
+            None,
+            "meta",
+            "trl",
+            {"refines": "#translator", "property": "role", "scheme": "marc:relators"},
+        )
+    for field in ("publisher", "date", "description"):
+        if value := getattr(meta, field):
+            book.add_metadata("DC", field, value)
     if cover_jpeg:
         book.set_cover("cover.jpg", cover_jpeg)
 
@@ -116,7 +128,7 @@ def build_epub(
     items: list[epub.EpubHtml] = []
     toc: list[epub.EpubHtml] = []
     for part, file, first in files:
-        item = epub.EpubHtml(title=part.title, file_name=file, lang=language)
+        item = epub.EpubHtml(title=part.title, file_name=file, lang=meta.language)
         item.content = _chapter_html(part, file, targets, continued=not first)
         item.add_item(style)
         book.add_item(item)

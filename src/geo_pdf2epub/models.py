@@ -118,6 +118,7 @@ class NoteKind(StrEnum):
     HEADING = "heading"
     HEADER_FOOTER = "header_footer"
     FOOTNOTE = "footnote"
+    METADATA = "metadata"
     OTHER = "other"
 
 

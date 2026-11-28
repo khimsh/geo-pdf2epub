@@ -21,6 +21,10 @@ geo-pdf2epub undoes that layout:
 - **Epigraphs and poems**: styled as block quotes, with verse line breaks and
   right-aligned attributions
 - **Cover**: rendered from the first page
+- **Metadata**: title, author and translator are read from the title page
+  (`თარგმნა გიორგი ხარაიშვილმა` → translator `გიორგი ხარაიშვილი`), or from a
+  file name like `Author - Title.pdf`. The EPUB gets a stable identifier, so
+  re-converting a book keeps your reading position.
 
 Every conversion also writes a **report** of the decisions worth checking, so
 you can review the result without reading the whole book.
@@ -76,17 +80,21 @@ brew install epubcheck        # macOS; elsewhere see the EPUBCheck website
 ## Usage
 
 ```bash
-geo-pdf2epub convert "book.pdf" --author "ავტორი"
+geo-pdf2epub convert "ავტორი - სათაური.pdf"
 ```
 
-This writes `book.epub` and `book.report.txt` next to the PDF. Quote file
-names that contain spaces.
+This writes `ავტორი - სათაური.epub` and `ავტორი - სათაური.report.txt` next
+to the PDF. Quote file names that contain spaces. Title and author come from
+the PDF's title page, or else from the file name, so most books need no options.
 
 | Option | Meaning |
 |---|---|
 | `-o out.epub` | Output path (default: PDF name with `.epub`) |
-| `--title "…"` | Book title (default: the file name) |
-| `--author "…"` | Author |
+| `--title "…"` | Book title (default: from the title page, else the file name) |
+| `--author "…"` | Author (default: from the title page, else `Author - Title.pdf`) |
+| `--translator "…"` | Translator (default: from `თარგმნა …` on the title page) |
+| `--publisher "…"`, `--date 2024`, `--description "…"` | Extra metadata |
+| `--isbn "…"` | ISBN, also used as the book's identifier |
 | `--cover-page N` | Page to render as the cover (default: 1). That page is left out of the text. |
 | `--no-cover` | No cover image; page 1 stays in the text |
 
@@ -154,6 +162,7 @@ uv run python tests/sample_pdf.py    # write samples/sample.pdf to play with
 ```
 PDF → extract.py      RawLine (text, position, font size)
     → clean.py        drop headers / footers / page numbers
+    → metadata.py     title, author, translator (title page, file name)
     → footnotes.py    move footnotes out, link their markers
     → paragraphs.py   join lines (+ hyphens.py: dehyphenate,
                       quotes.py: epigraphs, verse, attributions)

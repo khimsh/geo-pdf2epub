@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from . import chapters, clean, epub, extract, footnotes, paragraphs
+from . import chapters, clean, epub, extract, footnotes, metadata, paragraphs
+from .metadata import Metadata
 from .models import Note, RawLine
 
 
@@ -17,11 +18,18 @@ class Result:
 def convert(
     pdf_bytes: bytes,
     *,
-    title: str,
+    title: str | None = None,
     author: str | None = None,
+    meta: Metadata | None = None,
+    filename: str = "",
     cover_page: int | None = 0,
 ) -> Result:
-    """Convert a PDF to EPUB. `cover_page=None` means no cover."""
+    """Convert a PDF to EPUB. `cover_page=None` means no cover.
+
+    `title`/`author` are shortcuts for the same fields of `meta`. Missing
+    metadata is taken from the title page or `filename` (a file stem like
+    "Author - Title").
+    """
     lines = extract.extract_lines(pdf_bytes)
     if cover_page is not None:
         lines = [line for line in lines if line.page != cover_page]
@@ -29,6 +37,8 @@ def convert(
         lines,
         title=title,
         author=author,
+        meta=meta,
+        filename=filename,
         cover_jpeg=(
             extract.render_page_jpeg(pdf_bytes, cover_page)
             if cover_page is not None
@@ -40,18 +50,24 @@ def convert(
 def convert_lines(
     lines: list[RawLine],
     *,
-    title: str,
+    title: str | None = None,
     author: str | None = None,
+    meta: Metadata | None = None,
+    filename: str = "",
     cover_jpeg: bytes | None = None,
 ) -> Result:
     """Everything after extraction. Usable with lines loaded from JSON."""
+    given = meta or Metadata()
     # File names like "წიგნი .pdf" leave stray spaces (EPUBCheck NCX-004).
-    title = title.strip()
-    author = author.strip() if author else None
+    given.title = (title or given.title or "").strip() or None
+    given.author = (author or given.author or "").strip() or None
     notes: list[Note] = []
 
     lines, n = clean.remove_page_furniture(lines)
     notes += n
+    info, n = metadata.resolve(lines, given, filename)
+    notes += n
+    title = info.title or "Untitled"
     lines, fns, n = footnotes.extract_footnotes(lines)
     notes += n
     paras, n = paragraphs.build_paragraphs(lines)
@@ -59,5 +75,5 @@ def convert_lines(
     chaps, n = chapters.split_chapters(paras, default_title=title, footnotes=fns)
     notes += n
 
-    book = epub.build_epub(chaps, title=title, author=author, cover_jpeg=cover_jpeg)
+    book = epub.build_epub(chaps, title=title, meta=info, cover_jpeg=cover_jpeg)
     return Result(epub=book, notes=notes)
