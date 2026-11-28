@@ -50,4 +50,4 @@ only `extract.py` imports PyMuPDF.
 5. ~~Dehyphenate using word counts from the whole book, with report notes~~
    - ~~Footnotes become EPUB popups (`footnotes.py`)~~
 6. ~~Detect chapters (`chapters.py`)~~
-7. Pass [EPUBCheck](https://www.w3.org/publishing/epubcheck/) on real books
+7. ~~Pass [EPUBCheck](https://www.w3.org/publishing/epubcheck/) on real books~~ (`brew install epubcheck`; `tests/test_epubcheck.py` runs it when installed)

@@ -45,6 +45,9 @@ def convert_lines(
     cover_jpeg: bytes | None = None,
 ) -> Result:
     """Everything after extraction. Usable with lines loaded from JSON."""
+    # File names like "წიგნი .pdf" leave stray spaces (EPUBCheck NCX-004).
+    title = title.strip()
+    author = author.strip() if author else None
     notes: list[Note] = []
 
     lines, n = clean.remove_page_furniture(lines)

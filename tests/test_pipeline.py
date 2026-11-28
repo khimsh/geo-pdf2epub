@@ -37,6 +37,14 @@ def test_convert_without_cover(sample_pdf: bytes) -> None:
         assert "მოთხრობა" in all_chapters(z)
 
 
+def test_title_and_author_are_stripped(sample_pdf: bytes) -> None:
+    result = convert(sample_pdf, title="ზღვის ხმა ", author=" ავტორი ")
+    with zipfile.ZipFile(io.BytesIO(result.epub)) as z:
+        opf = z.read("EPUB/content.opf").decode()
+    assert "<dc:title>ზღვის ხმა</dc:title>" in opf
+    assert ">ავტორი</dc:creator>" in opf
+
+
 def test_report_format() -> None:
     notes = [
         Note(page=4, kind=NoteKind.HYPHEN, context="ნელ-|ნელა", decision="kept"),
