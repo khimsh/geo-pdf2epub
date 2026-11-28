@@ -217,6 +217,13 @@ def _make_line(line: dict[str, Any], page: int) -> RawLine | None:
     )
 
 
+def pdf_author(pdf_bytes: bytes) -> str | None:
+    """The PDF's Author field (in digitized books: who made the file)."""
+    with open_pdf(pdf_bytes) as doc:
+        value = (doc.metadata or {}).get("author") or ""
+        return normalize_text(value).strip() or None
+
+
 def render_page_jpeg(pdf_bytes: bytes, page: int, width: int = 1600) -> bytes:
     """Render a whole page as a JPEG, e.g. for the cover."""
     with open_pdf(pdf_bytes) as doc:

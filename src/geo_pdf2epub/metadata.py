@@ -1,7 +1,10 @@
-"""Book metadata: title, author and translator from the title page or file name.
+"""Book metadata: title, author, translator, digitizer and ISBN.
 
-The PDF's own metadata is not used: in books like these its "Author" is the
-person who digitized the book, and its language is often Word's "en-US".
+Sources, strongest first: what the user passed, the book's title page, the
+file name ("Author - Title.pdf"), and, for the digitizer only, the PDF's
+Author field. In books digitized by readers' groups that field holds the
+person who made the file, not the author; the PDF's language is often
+Word's "en-US", so it isn't used either.
 """
 
 from __future__ import annotations
@@ -24,6 +27,10 @@ HEADING_SIZE = 1.5
 _FILENAME_SPLIT = re.compile(r"\s+[-–—]\s+")
 # "თარგმნა გიორგი ხარაიშვილმა", "ფრანგულიდან თარგმნა მერაბ ფიფიამ".
 _TRANSLATOR = re.compile(r"თარგმნა\s+(.+?)\s*$")
+# "ციფრულ ფაილზე იმუშავა ნინი არაბულმა", "ციფრული ფაილი მოამზადა ე. ჩიტაშვილმა".
+_DIGITIZER = re.compile(r"ციფრ\w*.*?(?:იმუშავა|მოამზადა|დაამზადა|შექმნა)\s+(.+?)\s*$")
+# "ISBN 978-9941-0-0000-0", "ISBN-13: 9789941000000".
+_ISBN = re.compile(r"ISBN(?:-1[03])?:?\s*((?:97[89][\s-]?)?(?:\d[\s-]?){9}[\dXx])")
 
 
 @dataclass(slots=True)
@@ -31,6 +38,7 @@ class Metadata:
     title: str | None = None
     author: str | None = None
     translator: str | None = None
+    digitizer: str | None = None  # who made the digital file
     publisher: str | None = None
     date: str | None = None  # "2024" or "2024-03-30"
     isbn: str | None = None
@@ -38,15 +46,30 @@ class Metadata:
     language: str = "ka"
 
     def identifier(self) -> str:
-        """urn:isbn if known, else a uuid stable across re-conversions.
+        """urn:isbn when the ISBN is known, else a uuid stable across re-conversions.
 
-        Readers keep reading positions per identifier, so converting the
-        same book again must give the same one.
+        EPUB requires a non-empty identifier, and readers keep reading
+        positions by it, so converting the same book again gives the same one.
         """
         if self.isbn:
-            return "urn:isbn:" + re.sub(r"[^0-9Xx]", "", self.isbn)
+            return "urn:isbn:" + _isbn_digits(self.isbn)
         key = f"geo-pdf2epub:{self.author or ''}:{self.title or ''}"
         return f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_URL, key)}"
+
+
+def _isbn_digits(isbn: str) -> str:
+    return re.sub(r"[^0-9X]", "", isbn.upper())
+
+
+def valid_isbn(isbn: str) -> bool:
+    """ISBN-10 or ISBN-13 with a correct check digit."""
+    d = _isbn_digits(isbn)
+    if len(d) == 13 and d.isdigit():
+        return sum(int(c) * (3 if i % 2 else 1) for i, c in enumerate(d)) % 10 == 0
+    if len(d) == 10 and d[:9].isdigit():
+        total = sum((10 - i) * (10 if c == "X" else int(c)) for i, c in enumerate(d))
+        return total % 11 == 0
+    return False
 
 
 def nominative(name: str) -> str:
@@ -64,23 +87,24 @@ def nominative(name: str) -> str:
 
 
 def _norm(text: str) -> str:
-    return " ".join(plain(text).split()).casefold()
+    return " ".join(re.sub(r"[„“”\"'«».,:;!?]", " ", plain(text)).split()).casefold()
 
 
 @dataclass(frozen=True, slots=True)
 class TitlePage:
     page: int
-    title: str | None
-    author: str | None
+    headings: list[str]  # large-type lines, largest size first (wrapped lines joined)
+    texts: list[str]  # every line on the page, plain
     translator: str | None  # as printed, in the ergative case
+    digitizer: str | None  # as printed, in the ergative case
+
+    def mentions(self, name: str) -> bool:
+        target = _norm(name)
+        return any(target in _norm(t) for t in [*self.headings, *self.texts])
 
 
 def find_title_page(lines: list[RawLine]) -> TitlePage | None:
-    """The first page with large type and little text, among the first pages.
-
-    Its largest lines are the title (wrapped lines joined), the next size
-    the author; a "თარგმნა ..." line names the translator.
-    """
+    """The first page with large type and little text, among the first pages."""
     if not lines:
         return None
     body = body_font_size(lines)
@@ -98,72 +122,101 @@ def find_title_page(lines: list[RawLine]) -> TitlePage | None:
                 by_size[round(ln.font_size, 1)].append(plain(ln.text).strip())
         if not by_size:
             continue
-        groups = [" ".join(by_size[size]) for size in sorted(by_size, reverse=True)]
-        translator = next(
-            (
-                m.group(1)
-                for ln in page_lines
-                if (m := _TRANSLATOR.search(plain(ln.text).strip()))
-            ),
-            None,
-        )
+        texts = [plain(ln.text).strip() for ln in page_lines]
+
+        def credit(pattern: re.Pattern[str]) -> str | None:
+            return next((m.group(1) for t in texts if (m := pattern.search(t))), None)
+
         return TitlePage(
             page=page,
-            title=groups[0],
-            author=groups[1] if len(groups) > 1 else None,
-            translator=translator,
+            headings=[" ".join(by_size[size]) for size in sorted(by_size, reverse=True)],
+            texts=texts,
+            translator=credit(_TRANSLATOR),
+            digitizer=credit(_DIGITIZER),
         )
     return None
 
 
-def resolve(
-    lines: list[RawLine], given: Metadata, filename: str = ""
-) -> tuple[Metadata, list[Note]]:
-    """Fill in title, author and translator; what was given always wins.
+def find_isbn(lines: list[RawLine]) -> tuple[str, int] | None:
+    """The first valid ISBN printed in the book, with its page."""
+    for line in lines:
+        for m in _ISBN.finditer(plain(line.text)):
+            if valid_isbn(m.group(1)):
+                return re.sub(r"\s+", "-", m.group(1).strip()), line.page
+    return None
 
-    Sources, in order: the given values, the title page, the file name
-    ("Author - Title.pdf"). Each filled-in value gets a Note saying where it
-    came from.
+
+def resolve(
+    lines: list[RawLine],
+    given: Metadata,
+    filename: str = "",
+    pdf_author: str | None = None,
+) -> tuple[Metadata, list[Note]]:
+    """Fill in missing metadata; values in `given` always win.
+
+    Title: title page (its largest line), else the file name.
+    Author: with the title known, the other name in "Author - Title" (or
+    "Title - Author") is the author, and the title page usually confirms
+    it; else the title page's second-largest line, else the file name.
+    Translator and digitizer: their credit lines on the title page; the
+    digitizer else from the PDF's Author field. ISBN: printed in the book.
+    Each filled-in value gets a Note saying where it came from.
     """
     meta = replace(given)
     notes: list[Note] = []
     tp = find_title_page(lines)
     page = tp.page if tp else 0
 
-    stem = filename.strip()
-    parts = _FILENAME_SPLIT.split(stem)
-    fn_author, fn_title = (
-        (parts[0].strip(), parts[1].strip()) if len(parts) == 2 else (None, stem or None)
-    )
-
-    tp_title, tp_author = (tp.title, tp.author) if tp else (None, None)
-    # The file name tells which title-page line is which, if sizes misled us.
-    if (
-        tp_title and tp_author and fn_author and fn_title
-        and _norm(tp_title) == _norm(fn_author)
-        and _norm(tp_author) == _norm(fn_title)
-    ):
-        tp_title, tp_author = tp_author, tp_title
-
-    def fill(field: str, candidates: list[tuple[str | None, str]]) -> None:
-        if getattr(meta, field):
+    def fill(field: str, value: str | None, source: str, at: int | None = None) -> None:
+        if getattr(meta, field) or not value:
             return
-        for value, source in candidates:
-            if value:
-                setattr(meta, field, value)
-                notes.append(
-                    Note(
-                        page=page,
-                        kind=NoteKind.METADATA,
-                        context=value,
-                        decision=f"{field} from {source}",
-                    )
-                )
-                return
+        setattr(meta, field, value)
+        notes.append(
+            Note(
+                page=page if at is None else at,
+                kind=NoteKind.METADATA,
+                context=value,
+                decision=f"{field} from {source}",
+            )
+        )
 
-    fill("title", [(tp_title, "title page"), (fn_title, "file name")])
-    fill("author", [(tp_author, "title page"), (fn_author, "file name")])
+    stem = filename.strip()
+    parts = [p.strip() for p in _FILENAME_SPLIT.split(stem)] if stem else []
+    pair = parts if len(parts) == 2 else None
+
+    # Title: title pages set it largest. (If one sets the author larger,
+    # pass the title; the author then follows from the file name.)
+    if tp and tp.headings:
+        fill("title", tp.headings[0], "title page")
+    if pair:
+        fill("title", pair[1], "file name")
+    elif stem:
+        fill("title", stem, "file name")
+
+    # Author: the file-name part that isn't the title.
+    if pair and meta.title:
+        others = [p for p in pair if _norm(p) != _norm(meta.title)]
+        if len(others) == 1:
+            other = others[0]
+            confirmed = tp is not None and tp.mentions(other)
+            fill(
+                "author",
+                other,
+                "file name, next to the title" + (" (also on the title page)" if confirmed else ""),
+            )
+    if tp and len(tp.headings) > 1:
+        rest = [h for h in tp.headings if _norm(h) != _norm(meta.title or "")]
+        fill("author", rest[0] if rest else None, "title page")
+    if pair:
+        fill("author", pair[0], "file name")
+
     if tp and tp.translator:
-        source = f"title page ('თარგმნა {tp.translator}')"
-        fill("translator", [(nominative(tp.translator), source)])
+        fill("translator", nominative(tp.translator), f"title page ('თარგმნა {tp.translator}')")
+    if tp and tp.digitizer:
+        fill("digitizer", nominative(tp.digitizer), f"title page ('{tp.digitizer}')")
+    if pdf_author and _norm(pdf_author) != _norm(meta.author or ""):
+        fill("digitizer", pdf_author.strip(), "the PDF's Author field (check: usually who made the file)")
+
+    if found := find_isbn(lines):
+        fill("isbn", found[0], f"page {found[1] + 1}", at=found[1])
     return meta, notes

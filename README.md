@@ -21,10 +21,8 @@ geo-pdf2epub undoes that layout:
 - **Epigraphs and poems**: styled as block quotes, with verse line breaks and
   right-aligned attributions
 - **Cover**: rendered from the first page
-- **Metadata**: title, author and translator are read from the title page
-  (`თარგმნა გიორგი ხარაიშვილმა` → translator `გიორგი ხარაიშვილი`), or from a
-  file name like `Author - Title.pdf`. The EPUB gets a stable identifier, so
-  re-converting a book keeps your reading position.
+- **Metadata**: title, author, translator and digitizer come from the title
+  page and the file name (see [Metadata](#metadata))
 
 Every conversion also writes a **report** of the decisions worth checking, so
 you can review the result without reading the whole book.
@@ -90,13 +88,35 @@ the PDF's title page, or else from the file name, so most books need no options.
 | Option | Meaning |
 |---|---|
 | `-o out.epub` | Output path (default: PDF name with `.epub`) |
-| `--title "…"` | Book title (default: from the title page, else the file name) |
-| `--author "…"` | Author (default: from the title page, else `Author - Title.pdf`) |
-| `--translator "…"` | Translator (default: from `თარგმნა …` on the title page) |
+| `--title`, `--author`, `--translator`, `--digitizer` | Override the detected metadata (see [Metadata](#metadata)) |
+| `--isbn "…"` | ISBN, used as the book's identifier (default: one printed in the book) |
 | `--publisher "…"`, `--date 2024`, `--description "…"` | Extra metadata |
-| `--isbn "…"` | ISBN, also used as the book's identifier |
 | `--cover-page N` | Page to render as the cover (default: 1). That page is left out of the text. |
 | `--no-cover` | No cover image; page 1 stays in the text |
+
+### Metadata
+
+Anything you don't pass on the command line is filled in automatically, and
+the report says where each value came from:
+
+| Field | Where it comes from |
+|---|---|
+| Title | The largest line on the title page, otherwise the file name |
+| Author | The other name in the file name, i.e. the part that isn't the title (`Author - Title.pdf` or `Title - Author.pdf`). It's usually also on the title page, and the report says so. Otherwise the title page's second-largest line. |
+| Translator | `… თარგმნა გიორგი ხარაიშვილმა` on the title page, converted to `გიორგი ხარაიშვილი` |
+| Digitizer | `ციფრულ ფაილზე იმუშავა ნინი არაბულმა` on the title page, otherwise the PDF's Author field (in digitized books that field holds who made the file, not the author) |
+| ISBN | An `ISBN …` with a valid check digit printed in the book |
+| Identifier | `urn:isbn:…` when the ISBN is known, otherwise a `urn:uuid:` made from author and title. EPUB requires an identifier, and readers keep your reading position by it, so converting the same book again gives the same one. |
+
+The title page is the first page (after the cover) with large type and little
+text. Some title pages are decorative lettering that can't be read as text.
+For those books, name the file `Author - Title.pdf` or pass `--title` and
+`--author`. If a title page sets the author larger than the title, pass
+`--title`; the author then follows from the file name.
+
+```bash
+geo-pdf2epub convert "ჰანე ოშტავიკი – სიყვარული.pdf" --translator "თამარ კვიჟინაძე"
+```
 
 ### Checking the result
 
@@ -162,7 +182,7 @@ uv run python tests/sample_pdf.py    # write samples/sample.pdf to play with
 ```
 PDF → extract.py      RawLine (text, position, font size)
     → clean.py        drop headers / footers / page numbers
-    → metadata.py     title, author, translator (title page, file name)
+    → metadata.py     title, author, credits, ISBN (title page, file name)
     → footnotes.py    move footnotes out, link their markers
     → paragraphs.py   join lines (+ hyphens.py: dehyphenate,
                       quotes.py: epigraphs, verse, attributions)

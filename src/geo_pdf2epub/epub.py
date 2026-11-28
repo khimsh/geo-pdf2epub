@@ -94,15 +94,20 @@ def build_epub(
     book.set_language(meta.language)
     if meta.author:
         book.add_author(meta.author, role="aut", uid="author")
-    if meta.translator:
-        # EPUB 3: a contributor with a MARC relator role refining it.
-        book.add_metadata("DC", "contributor", meta.translator, {"id": "translator"})
-        book.add_metadata(
-            None,
-            "meta",
-            "trl",
-            {"refines": "#translator", "property": "role", "scheme": "marc:relators"},
-        )
+    # EPUB 3 contributors, each with a MARC relator role refining it:
+    # trl = translator, trc = transcriber (who made the digital file).
+    for uid, name, role in (
+        ("translator", meta.translator, "trl"),
+        ("digitizer", meta.digitizer, "trc"),
+    ):
+        if name:
+            book.add_metadata("DC", "contributor", name, {"id": uid})
+            book.add_metadata(
+                None,
+                "meta",
+                role,
+                {"refines": f"#{uid}", "property": "role", "scheme": "marc:relators"},
+            )
     for field in ("publisher", "date", "description"):
         if value := getattr(meta, field):
             book.add_metadata("DC", field, value)

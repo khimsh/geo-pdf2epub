@@ -39,6 +39,7 @@ def convert(
         author=author,
         meta=meta,
         filename=filename,
+        pdf_author=extract.pdf_author(pdf_bytes),
         cover_jpeg=(
             extract.render_page_jpeg(pdf_bytes, cover_page)
             if cover_page is not None
@@ -54,6 +55,7 @@ def convert_lines(
     author: str | None = None,
     meta: Metadata | None = None,
     filename: str = "",
+    pdf_author: str | None = None,
     cover_jpeg: bytes | None = None,
 ) -> Result:
     """Everything after extraction. Usable with lines loaded from JSON."""
@@ -65,7 +67,7 @@ def convert_lines(
 
     lines, n = clean.remove_page_furniture(lines)
     notes += n
-    info, n = metadata.resolve(lines, given, filename)
+    info, n = metadata.resolve(lines, given, filename, pdf_author)
     notes += n
     title = info.title or "Untitled"
     lines, fns, n = footnotes.extract_footnotes(lines)

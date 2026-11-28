@@ -49,29 +49,67 @@ def convert(
     ],
     output: Annotated[Path | None, typer.Option("--output", "-o")] = None,
     title: Annotated[
-        str | None, typer.Option(help="Default: from the title page or file name.")
+        str | None,
+        typer.Option(
+            help="Default: the largest line on the title page, else the title part "
+            "of an 'Author - Title.pdf' file name.",
+            rich_help_panel="Metadata",
+        ),
     ] = None,
     author: Annotated[
-        str | None, typer.Option(help="Default: from the title page or file name.")
+        str | None,
+        typer.Option(
+            help="Default: the other name in 'Author - Title.pdf' (the part that "
+            "isn't the title), else the title page's second-largest line. Name "
+            "files 'Author - Title.pdf' or pass this to be sure.",
+            rich_help_panel="Metadata",
+        ),
     ] = None,
     translator: Annotated[
-        str | None, typer.Option(help="Default: from 'თარგმნა …' on the title page.")
+        str | None,
+        typer.Option(
+            help="Default: from 'თარგმნა …' on the title page.",
+            rich_help_panel="Metadata",
+        ),
     ] = None,
-    publisher: Annotated[str | None, typer.Option()] = None,
-    date: Annotated[str | None, typer.Option(help="Publication date: 2024 or 2024-03-30.")] = None,
-    isbn: Annotated[str | None, typer.Option()] = None,
-    description: Annotated[str | None, typer.Option()] = None,
+    digitizer: Annotated[
+        str | None,
+        typer.Option(
+            help="Who made the digital file. Default: from 'ციფრულ ფაილზე იმუშავა …' "
+            "on the title page, else the PDF's Author field.",
+            rich_help_panel="Metadata",
+        ),
+    ] = None,
+    publisher: Annotated[str | None, typer.Option(rich_help_panel="Metadata")] = None,
+    date: Annotated[
+        str | None,
+        typer.Option(help="Publication date: 2024 or 2024-03-30.", rich_help_panel="Metadata"),
+    ] = None,
+    isbn: Annotated[
+        str | None,
+        typer.Option(
+            help="Default: an ISBN printed in the book. Becomes the book's identifier; "
+            "without one, a stable id is made from author and title.",
+            rich_help_panel="Metadata",
+        ),
+    ] = None,
+    description: Annotated[str | None, typer.Option(rich_help_panel="Metadata")] = None,
     cover_page: Annotated[
         int, typer.Option(help="1-based page rendered as the cover.")
     ] = 1,
     no_cover: Annotated[bool, typer.Option("--no-cover")] = False,
 ) -> None:
-    """Convert to EPUB and write a report of uncertain decisions."""
+    """Convert to EPUB and write a report of uncertain decisions.
+
+    Metadata you don't pass is filled in from the title page and the file
+    name; the report says where each value came from.
+    """
     output = output or source.with_suffix(".epub")
     meta = Metadata(
         title=title,
         author=author,
         translator=translator,
+        digitizer=digitizer,
         publisher=publisher,
         date=date,
         isbn=isbn,
