@@ -1,0 +1,126 @@
+"""Remove running headers, footers and page numbers (milestone 3)."""
+
+from __future__ import annotations
+
+import re
+from collections import Counter, defaultdict
+from statistics import median
+
+from .models import Note, NoteKind, RawLine
+
+# How many lines from the top/bottom edge of a page can be furniture
+# (e.g. a running header and a page number on separate lines).
+EDGE_DEPTH = 2
+# A text must repeat at the page edge on at least this many pages to count
+# as a running header/footer.
+MIN_REPEATS = 3
+# Repeats must sit at roughly the same height (PDF points).
+Y_TOLERANCE = 4.0
+
+_PAGE_NUMBER = re.compile(r"[-–—\s]*(\d{1,4}|[ivxlcdm]{1,7})[-–—\s]*", re.IGNORECASE)
+_DIGITS = re.compile(r"\d+")
+_TRIM = " \t-–—|·."
+
+
+def _furniture_key(text: str) -> str:
+    """Text with page numbers stripped, so "12 სიყვარული" == "13 სიყვარული"."""
+    return " ".join(_DIGITS.sub(" ", text).split()).strip(_TRIM)
+
+
+def _body_font_size(lines: list[RawLine]) -> float:
+    sizes: Counter[float] = Counter()
+    for line in lines:
+        sizes[round(line.font_size, 1)] += len(line.text)
+    return sizes.most_common(1)[0][0]
+
+
+def _is_page_number(line: RawLine, body_size: float) -> bool:
+    # Larger-than-body numbers are chapter headings ("1", "IV"), not page numbers.
+    return (
+        _PAGE_NUMBER.fullmatch(line.text) is not None
+        and line.font_size <= body_size + 0.5
+    )
+
+
+def remove_page_furniture(lines: list[RawLine]) -> tuple[list[RawLine], list[Note]]:
+    """Drop blank lines, page numbers and running headers/footers.
+
+    A running header/footer is a line near the top or bottom edge whose text
+    (ignoring digits) repeats at about the same height on MIN_REPEATS+ pages.
+    Each removed header/footer text and the page numbers get one summary
+    Note, so the report shows what was dropped.
+    """
+    lines = [line for line in lines if line.text.strip()]
+    if not lines:
+        return [], []
+    body_size = _body_font_size(lines)
+
+    pages: dict[int, list[int]] = defaultdict(list)
+    for i, line in enumerate(lines):
+        pages[line.page].append(i)
+    # Per page: indices from the top edge inward, and from the bottom edge inward.
+    edges: list[tuple[str, list[int]]] = []
+    for idxs in pages.values():
+        idxs.sort(key=lambda i: lines[i].y0)
+        edges.append(("top", idxs[:EDGE_DEPTH]))
+        edges.append(("bottom", idxs[::-1][:EDGE_DEPTH]))
+
+    # Find texts that repeat at the page edge.
+    groups: dict[tuple[str, str], list[int]] = defaultdict(list)
+    for side, idxs in edges:
+        for i in idxs:
+            key = _furniture_key(lines[i].text)
+            if key:
+                groups[(side, key)].append(i)
+    furniture: dict[int, tuple[str, str]] = {}  # line index -> group key
+    for gkey, idxs in groups.items():
+        y = median(lines[i].y0 for i in idxs)
+        at_y = [i for i in idxs if abs(lines[i].y0 - y) <= Y_TOLERANCE]
+        if len({lines[i].page for i in at_y}) >= MIN_REPEATS:
+            for i in at_y:
+                furniture[i] = gkey
+
+    # Walk inward from each edge, dropping furniture until real text starts.
+    drop: set[int] = set()
+    page_numbers: list[int] = []
+    for _, idxs in edges:
+        for i in idxs:
+            if i in furniture:
+                drop.add(i)
+            elif _is_page_number(lines[i], body_size):
+                drop.add(i)
+                page_numbers.append(i)
+            else:
+                break
+
+    notes: list[Note] = []
+    dropped_groups: dict[tuple[str, str], list[int]] = defaultdict(list)
+    for i in drop:
+        if i in furniture:
+            dropped_groups[furniture[i]].append(i)
+    for (side, _), idxs in dropped_groups.items():
+        idxs.sort()
+        first = lines[idxs[0]]
+        y = median(lines[i].y0 for i in idxs)
+        notes.append(
+            Note(
+                page=first.page,
+                kind=NoteKind.HEADER_FOOTER,
+                context=first.text.strip(),
+                decision=f"dropped {side} line from {len(idxs)} pages (y≈{y:.0f})",
+            )
+        )
+    if page_numbers:
+        nums = sorted(set(page_numbers))
+        sample = ", ".join(lines[i].text.strip() for i in nums[:5])
+        notes.append(
+            Note(
+                page=lines[nums[0]].page,
+                kind=NoteKind.HEADER_FOOTER,
+                context=sample + (" …" if len(nums) > 5 else ""),
+                decision=f"dropped {len(nums)} page numbers",
+            )
+        )
+
+    kept = [line for i, line in enumerate(lines) if i not in drop]
+    return kept, notes

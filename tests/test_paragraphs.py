@@ -1,0 +1,151 @@
+from __future__ import annotations
+
+from geo_pdf2epub.models import NoteKind, Paragraph, ParagraphKind, RawLine
+from geo_pdf2epub.paragraphs import build_paragraphs
+
+LEFT, RIGHT, STEP = 36.0, 386.0, 17.7
+
+
+class Page:
+    """Lays out lines top to bottom like the sample book (12pt, 17.7pt spacing)."""
+
+    def __init__(self, page: int = 0) -> None:
+        self.page = page
+        self.y = 37.0
+        self.lines: list[RawLine] = []
+
+    def add(
+        self,
+        text: str,
+        *,
+        indent: bool = False,
+        short: bool = False,
+        size: float = 12.0,
+        x0: float | None = None,
+        gap: float = 1.0,
+    ) -> Page:
+        if self.lines:
+            self.y += STEP * gap
+        left = x0 if x0 is not None else LEFT + (17 if indent else 0)
+        self.lines.append(
+            RawLine(
+                page=self.page,
+                text=text,
+                x0=left,
+                y0=self.y,
+                x1=200.0 if short else RIGHT,
+                y1=self.y + size,
+                font_size=size,
+                font="f",
+            )
+        )
+        return self
+
+
+def kinds_texts(paras: list[Paragraph]) -> list[tuple[str, str]]:
+    return [(p.kind.value, p.text) for p in paras]
+
+
+def test_indent_and_short_line_split_paragraphs() -> None:
+    page = (
+        Page()
+        .add("პირველი აბზაცი იწყება", indent=True)
+        .add("და აქ მთავრდება.", short=True)
+        .add("მეორე აბზაცი შეწევის გარეშე")
+        .add("გრძელდება", short=False)
+        .add("მესამე აბზაცი.", indent=True, short=True)
+    )
+    paras, notes = build_paragraphs(page.lines)
+    assert [p.text for p in paras] == [
+        "პირველი აბზაცი იწყება და აქ მთავრდება.",
+        "მეორე აბზაცი შეწევის გარეშე გრძელდება",
+        "მესამე აბზაცი.",
+    ]
+    assert notes == []
+
+
+def test_dialogue_dash_starts_paragraph_even_without_indent() -> None:
+    page = Page().add("თხრობა გრძელდება").add("– რას ფიქრობ? – ჰკითხა.", short=True)
+    paras, _ = build_paragraphs(page.lines)
+    assert [p.text for p in paras] == ["თხრობა გრძელდება", "– რას ფიქრობ? – ჰკითხა."]
+
+
+def test_hyphen_at_line_end_is_joined_without_space() -> None:
+    page = Page().add("არასო-", indent=True).add("დეს მივალთ.", short=True)
+    paras, _ = build_paragraphs(page.lines)
+    assert paras[0].text == "არასო-დეს მივალთ."
+
+
+def test_short_line_ending_in_hyphen_continues() -> None:
+    page = Page().add("გრძელი ხაზი", indent=True).add("და ნელ-", short=True).add(
+        "ნელა წამოდგა.", short=True
+    )
+    paras, _ = build_paragraphs(page.lines)
+    assert [p.text for p in paras] == ["გრძელი ხაზი და ნელ-ნელა წამოდგა."]
+
+
+def test_paragraph_continues_across_pages() -> None:
+    p1 = Page(0).add("გვერდის ბოლოს იწყება", indent=True)
+    p2 = Page(1).add("და შემდეგ გვერდზე მთავრდება.", short=True)
+    paras, _ = build_paragraphs(p1.lines + p2.lines)
+    assert [p.text for p in paras] == ["გვერდის ბოლოს იწყება და შემდეგ გვერდზე მთავრდება."]
+    assert paras[0].page == 0
+
+
+def test_large_gap_is_scene_break() -> None:
+    page = (
+        Page()
+        .add("ერთი სცენა", indent=True)
+        .add("გრძელდება")
+        .add("და მთავრდება.", short=True)
+        .add("მეორე სცენა", gap=2.0)
+        .add("იწყება.", short=True)
+    )
+    paras, _ = build_paragraphs(page.lines)
+    assert kinds_texts(paras) == [
+        ("text", "ერთი სცენა გრძელდება და მთავრდება."),
+        ("scene_break", ""),
+        ("text", "მეორე სცენა იწყება."),
+    ]
+
+
+def test_star_line_is_scene_break() -> None:
+    page = (
+        Page()
+        .add("ერთი.", indent=True, short=True)
+        .add("* * *", x0=190, short=True)
+        .add("ორი.", short=True)
+    )
+    paras, _ = build_paragraphs(page.lines)
+    assert [p.kind for p in paras] == [
+        ParagraphKind.TEXT,
+        ParagraphKind.SCENE_BREAK,
+        ParagraphKind.TEXT,
+    ]
+
+
+def test_large_font_is_heading() -> None:
+    page = (
+        Page()
+        .add("თავი პირველი", size=18, x0=140, short=True)
+        .add("ტექსტი იწყება", indent=True)
+        .add("და მთავრდება.", short=True)
+    )
+    paras, _ = build_paragraphs(page.lines)
+    assert kinds_texts(paras) == [
+        ("heading", "თავი პირველი"),
+        ("text", "ტექსტი იწყება და მთავრდება."),
+    ]
+
+
+def test_unindented_paragraph_at_page_top_gets_note() -> None:
+    # In a book that indents paragraphs, an unindented start right after a
+    # page break is probably a scene break we can't see.
+    p1 = Page(0)
+    for _ in range(5):
+        p1.add("აბზაცი", indent=True).add("მთავრდება.", short=True)
+    p2 = Page(1).add("ახალი სცენა").add("იწყება?", short=True)
+    paras, notes = build_paragraphs(p1.lines + p2.lines)
+    assert paras[-1].text == "ახალი სცენა იწყება?"
+    assert [n.kind for n in notes] == [NoteKind.OTHER]
+    assert notes[0].page == 1

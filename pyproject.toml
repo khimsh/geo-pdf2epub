@@ -1,0 +1,42 @@
+[project]
+name = "geo-pdf2epub"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "khimsh", email = "i.khimsh@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "ebooklib>=0.21",
+    "pymupdf>=2.2",
+    "typer>=0.29.3",
+]
+
+[project.scripts]
+geo-pdf2epub = "geo_pdf2epub:main"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "syrupy>=7.0.3",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore:builtin type .* has no __module__:DeprecationWarning"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+# PyMuPDF is only partly type-annotated
+untyped_calls_exclude = ["pymupdf"]
+
+[[tool.mypy.overrides]]
+module = ["ebooklib", "ebooklib.*"]
+ignore_missing_imports = true
