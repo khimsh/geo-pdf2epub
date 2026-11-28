@@ -1,0 +1,82 @@
+from __future__ import annotations
+
+from geo_pdf2epub.hyphens import Dehyphenator
+from geo_pdf2epub.models import NoteKind
+
+
+def dehyph(*lines: str) -> Dehyphenator:
+    return Dehyphenator.from_lines(lines)
+
+
+def test_joins_when_whole_word_seen() -> None:
+    d = dehyph("არასოდეს მივალთ")
+    text, note = d.join("და არასო-", "დეს მივალთ.", page=3)
+    assert text == "და არასოდეს მივალთ."
+    assert note is None
+
+
+def test_keeps_hyphen_when_hyphenated_word_seen() -> None:
+    d = dehyph("ქალაქი ნელ-ნელა იძინებდა")
+    text, note = d.join("და ნელ-", "ნელა წამოდგა.", page=3)
+    assert text == "და ნელ-ნელა წამოდგა."
+    assert note is not None and note.kind == NoteKind.HYPHEN
+    assert note.context == "ნელ-|ნელა"
+
+
+def test_more_frequent_form_wins() -> None:
+    d = dehyph("შავგვრემანი შავგვრემანი შავ-გვრემანი")
+    text, _ = d.join("შავ-", "გვრემანი კაცი", page=0)
+    assert text == "შავგვრემანი კაცი"
+
+
+def test_split_fragments_are_not_counted() -> None:
+    # "ნელ-" / "ნელა" across lines must not count as evidence for "ნელა" etc.
+    d = dehyph("და ნელ-", "ნელა წამოდგა")
+    assert d.counts["ნელ"] == 0 and d.counts["ნელა"] == 0
+    assert d.counts["წამოდგა"] == 1
+
+
+def test_reduplication_keeps_hyphen() -> None:
+    text, note = dehyph().join("ცალ-", "ცალკე იდგნენ", page=0)
+    assert text == "ცალ-ცალკე იდგნენ"
+    assert note is not None and note.decision == "kept: reduplication"
+
+
+def test_short_repeated_syllable_is_not_reduplication() -> None:
+    text, _ = dehyph().join("გო-", "გონა", page=0)
+    assert text == "გოგონა"
+
+
+def test_known_compound_prefix_keeps_hyphen() -> None:
+    d = dehyph("სამხრეთ-აღმოსავლეთით წავიდა", "დასავლეთით")
+    text, note = d.join("სამხრეთ-", "დასავლეთით", page=0)
+    assert text == "სამხრეთ-დასავლეთით"
+    assert note is not None
+
+
+def test_unseen_split_is_joined_and_summarised() -> None:
+    d = dehyph()
+    text, note = d.join("ტელე-", "ვიზორსაც", page=4)
+    assert text == "ტელევიზორსაც"
+    assert note is None
+    summary = d.summary()
+    assert summary is not None and summary.page == 4
+    assert summary.decision == "joined 1 splits not seen elsewhere in the book"
+
+
+def test_hyphen_moved_to_next_line() -> None:
+    d = dehyph("სამზარეულოში არიან")
+    text, _ = d.join("ისინი სამზარეულ", "-ოში არიან", page=0)
+    assert text == "ისინი სამზარეულოში არიან"
+
+
+def test_no_hyphen_joins_with_space() -> None:
+    assert dehyph().join("ერთი", "ორი", page=0) == ("ერთი ორი", None)
+
+
+def test_soft_hyphen_always_joins() -> None:
+    assert dehyph("ნელ-ნელა").join("ნელ­", "ნელა", page=0)[0] == "ნელნელა"
+
+
+def test_non_georgian_break_keeps_hyphen() -> None:
+    assert dehyph().join("XX-", "ე საუკუნე", page=0)[0] == "XX-ე საუკუნე"

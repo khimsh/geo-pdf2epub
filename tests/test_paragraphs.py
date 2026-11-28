@@ -70,10 +70,16 @@ def test_dialogue_dash_starts_paragraph_even_without_indent() -> None:
     assert [p.text for p in paras] == ["თხრობა გრძელდება", "– რას ფიქრობ? – ჰკითხა."]
 
 
-def test_hyphen_at_line_end_is_joined_without_space() -> None:
-    page = Page().add("არასო-", indent=True).add("დეს მივალთ.", short=True)
+def test_hyphenated_line_break_is_resolved() -> None:
+    page = (
+        Page()
+        .add("არასოდეს და ნელ-ნელა", indent=True)
+        .add("არასო-")
+        .add("დეს ნელ-")
+        .add("ნელა მივალთ.", short=True)
+    )
     paras, _ = build_paragraphs(page.lines)
-    assert paras[0].text == "არასო-დეს მივალთ."
+    assert paras[0].text == "არასოდეს და ნელ-ნელა არასოდეს ნელ-ნელა მივალთ."
 
 
 def test_short_line_ending_in_hyphen_continues() -> None:
@@ -149,3 +155,21 @@ def test_unindented_paragraph_at_page_top_gets_note() -> None:
     assert paras[-1].text == "ახალი სცენა იწყება?"
     assert [n.kind for n in notes] == [NoteKind.OTHER]
     assert notes[0].page == 1
+
+
+def test_unindented_dash_continues_paragraph_in_indented_book() -> None:
+    # "– ამბობს ვიბეკე." is the rest of the quote, not new dialogue.
+    page = (
+        Page()
+        .add("– კარგია, – ამბობს კაცი,", indent=True)
+        .add("სველ თმას უკან იწევს. ცხოვრება")
+        .add("ასეთი ბინარია, როგორიც გვგონია,")
+        .add("– ამბობს ვიბეკე.", short=True)
+        .add("– შენ?", indent=True, short=True)
+    )
+    paras, _ = build_paragraphs(page.lines)
+    assert [p.text for p in paras] == [
+        "– კარგია, – ამბობს კაცი, სველ თმას უკან იწევს. ცხოვრება"
+        " ასეთი ბინარია, როგორიც გვგონია, – ამბობს ვიბეკე.",
+        "– შენ?",
+    ]

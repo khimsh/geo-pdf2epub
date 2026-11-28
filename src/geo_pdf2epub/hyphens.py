@@ -1,0 +1,118 @@
+"""Undo line-break hyphenation using word counts from the whole book (milestone 5).
+
+A word split across lines ("არასო-" / "დეს") must be joined, but a real
+hyphenated word that happens to break at its hyphen ("ნელ-" / "ნელა") must
+keep it. The book itself is the dictionary: words that appear whole inside
+lines tell us which form is right.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter, defaultdict
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+
+from .models import Note, NoteKind
+
+LETTER = "ა-ჺ"  # Mkhedruli
+_WORD = re.compile(rf"[{LETTER}]+(?:-[{LETTER}]+)*")
+_TAIL = re.compile(rf"([{LETTER}]+(?:-[{LETTER}]+)*)[-‐]$")  # "... არასო-"
+_HEAD = re.compile(rf"[{LETTER}]+(?:-[{LETTER}]+)*")  # "დეს ..."
+_LEADING = re.compile(rf"-(?=[{LETTER}])")  # "-რებივით": hyphen moved to next line
+_ENDS_IN_LETTER = re.compile(rf"[{LETTER}]$")
+SOFT_HYPHEN = "­"
+HYPHENS = ("-", SOFT_HYPHEN, "‐")
+
+# Reduplications like "ცალ-ცალკე" need a first part this long; shorter ones
+# are usually syllables ("გო-გონა", "ნა-ნახი").
+MIN_REDUP = 3
+
+
+def breaks_word(text: str, nxt: str) -> bool:
+    """Is there a hyphen at this line break (end of `text` or start of `nxt`)?"""
+    return text.endswith(HYPHENS) or (
+        _LEADING.match(nxt) is not None and _ENDS_IN_LETTER.search(text) is not None
+    )
+
+
+@dataclass(slots=True)
+class Dehyphenator:
+    """Decides each line-break hyphen from words seen whole in the book."""
+
+    counts: Counter[str] = field(default_factory=Counter)
+    # first part of an in-line hyphenated word -> its second parts
+    # ("ერთ" -> {"ერთი", "ერთმა"}), to recognise unseen forms of compounds
+    compounds: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
+    unseen: list[tuple[int, str]] = field(default_factory=list)  # (page, "x-y")
+
+    @classmethod
+    def from_lines(cls, lines: Iterable[str]) -> Dehyphenator:
+        """Count words, skipping the fragments next to hyphenated line breaks."""
+        self = cls()
+        texts = [t.strip() for t in lines if t.strip()]
+        for i, text in enumerate(texts):
+            words = _WORD.findall(text)
+            if i + 1 < len(texts) and breaks_word(text, texts[i + 1]):
+                words = words[:-1]
+            if i > 0 and breaks_word(texts[i - 1], text):
+                words = words[1:]
+            self.counts.update(words)
+        for word in self.counts:
+            first, sep, rest = word.partition("-")
+            if sep:
+                self.compounds[first].add(rest)
+        return self
+
+    def join(self, text: str, nxt: str, page: int) -> tuple[str, Note | None]:
+        """Append line `nxt` to paragraph `text`, resolving a hyphen at the break."""
+        if text.endswith(SOFT_HYPHEN):  # discretionary hyphen: always join
+            return text[:-1] + nxt, None
+        if _LEADING.match(nxt) and _ENDS_IN_LETTER.search(text):
+            text, nxt = text + "-", nxt[1:]
+        if not text.endswith(HYPHENS):
+            return f"{text} {nxt}", None
+
+        tail, head = _TAIL.search(text), _HEAD.match(nxt)
+        if tail is None or head is None:
+            # Not letters on both sides ("XX-" / "ე"): keep the hyphen as is.
+            return text + nxt, None
+        x, y = tail.group(1), head.group(0)
+        keep, why = self._decide(x, y)
+        if keep is None:
+            self.unseen.append((page, f"{x}-{y}"))
+            keep = False
+        joined = text[:-1] + ("-" if keep else "") + nxt
+        note = (
+            Note(page=page, kind=NoteKind.HYPHEN, context=f"{x}-|{y}", decision=why)
+            if why
+            else None
+        )
+        return joined, note
+
+    def _decide(self, x: str, y: str) -> tuple[bool | None, str | None]:
+        """(keep hyphen?, note text). keep=None means no evidence either way."""
+        hyph, joined = self.counts[f"{x}-{y}"], self.counts[x + y]
+        if hyph > joined:
+            return True, f"kept: '{x}-{y}' ×{hyph} vs '{x + y}' ×{joined}"
+        if joined:
+            return False, None  # clear evidence, nothing to report
+        if len(x) >= MIN_REDUP and y.startswith(x):
+            return True, "kept: reduplication"
+        seconds = self.compounds.get(x, set())
+        if seconds and (self.counts[y] or any(s[:4] == y[:4] for s in seconds)):
+            example = sorted(seconds)[0]
+            return True, f"kept: '{x}-' starts compounds elsewhere ('{x}-{example}')"
+        return None, None
+
+    def summary(self) -> Note | None:
+        """One note for the splits joined by default (no evidence in the book)."""
+        if not self.unseen:
+            return None
+        examples = ", ".join(w for _, w in self.unseen[:5])
+        return Note(
+            page=self.unseen[0][0],
+            kind=NoteKind.HYPHEN,
+            context=examples + (" …" if len(self.unseen) > 5 else ""),
+            decision=f"joined {len(self.unseen)} splits not seen elsewhere in the book",
+        )

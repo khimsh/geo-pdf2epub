@@ -31,7 +31,7 @@ After an intended output change, update snapshots with `uv run pytest --snapshot
 ```
 PDF → extract.py      RawLine (text, position, font size)
     → clean.py        drop headers / footers / page numbers
-    → paragraphs.py   join lines, dehyphenate                  [hyphens: TODO]
+    → paragraphs.py   join lines (+ hyphens.py: dehyphenate)
     → chapters.py     detect chapter headings                  [TODO]
     → epub.py         EPUB bytes (+ cover)
 every stage returns Notes → report.py → book.report.txt
@@ -46,6 +46,6 @@ only `extract.py` imports PyMuPDF.
 2. ~~Save lines as JSON~~ (`lines --json`)
 3. ~~Remove headers, footers, page numbers (`clean.py`)~~
 4. ~~Join lines into paragraphs, incl. dialogue lines starting with `—` (`paragraphs.py`)~~
-5. Dehyphenate using word counts from the whole book, with report notes
+5. ~~Dehyphenate using word counts from the whole book, with report notes~~
 6. Detect chapters (`chapters.py`)
 7. Pass [EPUBCheck](https://www.w3.org/publishing/epubcheck/) on real books

@@ -7,6 +7,7 @@ from collections import Counter
 from dataclasses import dataclass
 from statistics import median
 
+from .hyphens import HYPHENS, Dehyphenator
 from .models import Note, NoteKind, Paragraph, ParagraphKind, RawLine
 
 # A line starting this far right of the left margin (points) is indented.
@@ -23,7 +24,6 @@ HEADING_SIZE = 1.5
 
 _DIALOGUE = re.compile(r"[–—]")
 _SCENE_MARK = re.compile(r"[*•·#~\s]+")
-_HYPHENS = ("-", "­", "‐")
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,7 +62,7 @@ class Layout:
         A line ending in a hyphen continues on the next line however short
         it is (ragged-right text, or a long word wrapped early).
         """
-        if line.text.rstrip().endswith(_HYPHENS):
+        if line.text.rstrip().endswith(HYPHENS):
             return False
         return line.x1 < self.right - SHORT_LINE * (self.right - self.left)
 
@@ -70,33 +70,27 @@ class Layout:
         return line.font_size >= self.body_size + HEADING_SIZE
 
 
-def _join(text: str, line: str) -> str:
-    # Keep the hyphen and drop the space for now; dehyphenation is milestone 5.
-    if text.endswith(_HYPHENS):
-        return text + line
-    return f"{text} {line}"
-
-
 def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]:
     """Group consecutive lines into paragraphs.
 
-    A new paragraph starts when the line is indented, starts with a dialogue
-    dash, follows a short line, or changes font size. A large vertical gap
+    A new paragraph starts when the line is indented, follows a short line,
+    or changes font size. In books that don't indent paragraphs, a line
+    starting with a dialogue dash also starts one (in books that do, an
+    unindented dash is a mid-paragraph "–" that wrapped to the line start). A large vertical gap
     or a line like "* * *" becomes a SCENE_BREAK; larger-than-body lines
     become HEADINGs. An unindented paragraph at the top of a page in a book
     that indents paragraphs may be a scene break hidden by the page break,
     so it gets a Note.
 
-    TODO (milestone 5). When a line ends in "-" (or U+00AD / U+2010) and the
-    next one starts with a Georgian letter, decide between joining and
-    keeping the hyphen using word counts from the whole book, and record a
-    Note(kind=NoteKind.HYPHEN, ...) for each decision.
+    Lines are joined with a space, or across a hyphen by `Dehyphenator`,
+    which uses word counts from the whole book.
     """
     lines = [line for line in lines if line.text.strip()]
     if not lines:
         return [], []
     layout = Layout.of(lines)
     uses_indent = sum(map(layout.indented, lines)) > 0.05 * len(lines)
+    dehyphenator = Dehyphenator.from_lines(line.text for line in lines)
 
     paras: list[Paragraph] = []
     notes: list[Note] = []
@@ -128,7 +122,7 @@ def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]
             prev is None
             or gap
             or layout.indented(line)
-            or _DIALOGUE.match(text) is not None
+            or (not uses_indent and _DIALOGUE.match(text) is not None)
             or layout.short(prev)
             or abs(line.font_size - prev.font_size) >= 0.5
             or kind != paras[-1].kind
@@ -153,9 +147,13 @@ def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]
                 )
             paras.append(Paragraph(text=text, page=line.page, kind=kind))
         else:
-            paras[-1].text = _join(paras[-1].text, text)
+            paras[-1].text, note = dehyphenator.join(paras[-1].text, text, line.page)
+            if note:
+                notes.append(note)
         prev = line
 
     if paras and paras[-1].kind == ParagraphKind.SCENE_BREAK:
         paras.pop()
+    if summary := dehyphenator.summary():
+        notes.append(summary)
     return paras, notes
