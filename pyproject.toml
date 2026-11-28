@@ -1,7 +1,7 @@
 [project]
 name = "geo-pdf2epub"
 version = "0.1.0"
-description = "Add your description here"
+description = "Convert Georgian PDFs into clean, valid EPUBs"
 readme = "README.md"
 authors = [
     { name = "khimsh", email = "i.khimsh@gmail.com" }
