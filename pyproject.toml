@@ -33,7 +33,7 @@ filterwarnings = ["ignore:builtin type .* has no __module__:DeprecationWarning"]
 
 [tool.mypy]
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "scripts"]
 # PyMuPDF is only partly type-annotated
 untyped_calls_exclude = ["pymupdf"]
 

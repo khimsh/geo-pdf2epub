@@ -1,0 +1,203 @@
+"""Convert every PDF in samples/ and compare with the last accepted results.
+
+    uv run python scripts/check_samples.py            # check
+    uv run python scripts/check_samples.py --update   # accept the current results
+
+For each book it records numbers (paragraphs by kind, chapters, footnotes,
+bold/italic, metadata, file sizes, report notes, EPUBCheck) and the full text,
+one paragraph per line. A change in either is printed, with a short text diff;
+the full diff is saved next to the baseline. Exits with 1 when anything
+changed, so it can run before a commit.
+
+The baseline lives in samples/.baseline/, git-ignored like the books
+themselves, so nothing copyrighted is ever committed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import difflib
+import io
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+from typing import Any
+
+from geo_pdf2epub.models import (
+    BOLD_OFF,
+    BOLD_ON,
+    FOOTNOTE_REF,
+    ITALIC_OFF,
+    ITALIC_ON,
+    ParagraphKind,
+    plain,
+)
+from geo_pdf2epub.pipeline import Result, convert
+
+ROOT = Path(__file__).resolve().parent.parent
+SAMPLES = ROOT / "samples"
+BASELINE = SAMPLES / ".baseline"
+DIFF_LINES = 20  # changed text lines shown per book; the rest go to the .diff file
+
+_SHOW = str.maketrans({BOLD_ON: "**", BOLD_OFF: "**", ITALIC_ON: "_", ITALIC_OFF: "_"})
+
+
+def readable(text: str) -> str:
+    """Paragraph text with **bold**, _italic_ and [^n] footnote markers."""
+    return FOOTNOTE_REF.sub(r"[^\1]", text).translate(_SHOW).replace("\n", " / ")
+
+
+def text_dump(result: Result) -> list[str]:
+    """The book as lines: '# chapter', '[kind] paragraph', footnotes at the end."""
+    out: list[str] = []
+    for chapter in result.chapters:
+        out.append(f"# {chapter.title}")
+        for p in chapter.paragraphs:
+            kind = "" if p.kind == ParagraphKind.TEXT else f"[{p.kind.value}] "
+            out.append(f"{kind}{readable(p.text)}")
+        for fn in chapter.footnotes:
+            out.append(f"[^{fn.id}] ({fn.label}) {readable(fn.text)}")
+    return out
+
+
+def stats(result: Result, epubcheck: str | None) -> dict[str, Any]:
+    """Numbers that summarise a conversion; any change is worth a look."""
+    paras = [p for ch in result.chapters for p in ch.paragraphs]
+    kinds = Counter(p.kind.value for p in paras)
+    texts = [plain(p.text) for p in paras if p.kind == ParagraphKind.TEXT]
+    with zipfile.ZipFile(io.BytesIO(result.epub)) as z:
+        files = {i.filename: i.file_size for i in z.infolist() if "/chapter_" in i.filename}
+        html = "".join(z.read(n).decode() for n in files)
+    notes = Counter(n.kind.value for n in result.notes)
+    hyphen = [n.decision for n in result.notes if n.kind.value == "hyphen"]
+    meta = result.metadata
+    return {
+        "chapters": len(result.chapters),
+        "chapter titles": [ch.title for ch in result.chapters],
+        "paragraphs": dict(sorted(kinds.items())),
+        "one-word paragraphs": sum(1 for t in texts if len(t.split()) == 1),
+        "footnotes": sum(len(ch.footnotes) for ch in result.chapters),
+        "bold runs": html.count("<b>"),
+        "italic runs": html.count("<i>"),
+        "files": len(files),
+        "largest file (KB)": round(max(files.values(), default=0) / 1024),
+        "notes": dict(sorted(notes.items())),
+        "hyphens kept": sum(1 for d in hyphen if d.startswith("kept")),
+        "hyphens joined unseen": next(
+            (int(m.group(1)) for d in hyphen if (m := re.search(r"joined (\d+) splits", d))), 0
+        ),
+        "metadata": {
+            k: v
+            for k, v in {
+                "title": meta.title,
+                "author": meta.author,
+                "translator": meta.translator,
+                "digitizer": meta.digitizer,
+                "isbn": meta.isbn,
+                "identifier": meta.identifier(),
+            }.items()
+            if v
+        },
+        "epubcheck": run_epubcheck(result.epub, epubcheck) if epubcheck else "not run",
+    }
+
+
+def run_epubcheck(book: bytes, epubcheck: str) -> str:
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "book.epub"
+        path.write_bytes(book)
+        run = subprocess.run([epubcheck, str(path)], capture_output=True, text=True, timeout=300)
+    m = re.search(r"Messages: (.*)", run.stdout)
+    return m.group(1).strip() if m else f"exit {run.returncode}"
+
+
+def check_book(pdf: Path, epubcheck: str | None) -> tuple[str, dict[str, Any], list[str]]:
+    result = convert(pdf.read_bytes(), filename=pdf.stem)
+    return pdf.stem, stats(result, epubcheck), text_dump(result)
+
+
+def compare_stats(old: dict[str, Any], new: dict[str, Any], prefix: str = "") -> list[str]:
+    """'key: old -> new' for every value that differs (nested dicts by key)."""
+    changes: list[str] = []
+    for key in sorted(old.keys() | new.keys()):
+        a, b = old.get(key), new.get(key)
+        if isinstance(a, dict) and isinstance(b, dict):
+            changes += compare_stats(a, b, f"{prefix}{key}.")
+        elif a != b:
+            changes.append(f"{prefix}{key}: {a!r} -> {b!r}")
+    return changes
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--update", action="store_true", help="accept current results as the baseline")
+    parser.add_argument("--no-epubcheck", action="store_true", help="skip EPUBCheck (faster)")
+    parser.add_argument("books", nargs="*", help="only books whose file name contains this")
+    args = parser.parse_args()
+
+    pdfs = sorted(SAMPLES.glob("*.pdf"))
+    if args.books:
+        pdfs = [p for p in pdfs if any(b in p.name for b in args.books)]
+    if not pdfs:
+        print(f"No PDFs in {SAMPLES}. Put books there to check them.")
+        return 0
+    epubcheck = None if args.no_epubcheck else shutil.which("epubcheck")
+    if not args.no_epubcheck and not epubcheck:
+        print("epubcheck not installed: skipping validation (brew install epubcheck)")
+
+    BASELINE.mkdir(parents=True, exist_ok=True)
+    with ProcessPoolExecutor() as pool:
+        results = list(pool.map(check_book, pdfs, [epubcheck] * len(pdfs)))
+
+    changed = 0
+    for name, new_stats, new_text in results:
+        stats_file, text_file = BASELINE / f"{name}.json", BASELINE / f"{name}.txt"
+        diff_file = BASELINE / f"{name}.diff"
+        print(f"\n== {name}")
+        if args.update or not stats_file.exists():
+            stats_file.write_text(json.dumps(new_stats, ensure_ascii=False, indent=1))
+            text_file.write_text("\n".join(new_text) + "\n")
+            diff_file.unlink(missing_ok=True)
+            print("   baseline " + ("updated" if args.update else "created"))
+            continue
+
+        old_stats = json.loads(stats_file.read_text())
+        if "not run" in (old_stats.get("epubcheck"), new_stats["epubcheck"]):
+            new_stats["epubcheck"] = old_stats.get("epubcheck")  # skipped isn't a change
+        old_text = text_file.read_text().splitlines()
+        stat_changes = compare_stats(old_stats, new_stats)
+        diff = list(difflib.unified_diff(old_text, new_text, "baseline", "now", n=0, lineterm=""))
+        if not stat_changes and not diff:
+            diff_file.unlink(missing_ok=True)
+            print("   unchanged")
+            continue
+
+        changed += 1
+        for change in stat_changes:
+            print(f"   {change}")
+        if diff:
+            body = [ln for ln in diff[2:] if not ln.startswith("@@")]
+            print(f"   text: {sum(ln.startswith('-') for ln in body)} lines removed, "
+                  f"{sum(ln.startswith('+') for ln in body)} added")
+            for ln in body[:DIFF_LINES]:
+                print(f"     {ln[:160]}")
+            if len(body) > DIFF_LINES:
+                print(f"     … full diff: {diff_file.relative_to(ROOT)}")
+            diff_file.write_text("\n".join(diff) + "\n")
+
+    if changed:
+        print(f"\n{changed} book(s) changed. If intended: uv run python scripts/check_samples.py --update")
+        return 1
+    print("\nAll books unchanged.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

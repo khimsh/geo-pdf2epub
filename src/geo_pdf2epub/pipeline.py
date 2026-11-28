@@ -6,13 +6,16 @@ from dataclasses import dataclass
 
 from . import chapters, clean, epub, extract, footnotes, metadata, paragraphs
 from .metadata import Metadata
-from .models import Note, RawLine
+from .models import Chapter, Note, RawLine
 
 
 @dataclass(slots=True)
 class Result:
     epub: bytes
     notes: list[Note]
+    # What went into the EPUB, for inspection (scripts/check_samples.py).
+    chapters: list[Chapter]
+    metadata: Metadata
 
 
 def convert(
@@ -78,4 +81,4 @@ def convert_lines(
     notes += n
 
     book = epub.build_epub(chaps, title=title, meta=info, cover_jpeg=cover_jpeg)
-    return Result(epub=book, notes=notes)
+    return Result(epub=book, notes=notes, chapters=chaps, metadata=info)
