@@ -14,3 +14,6 @@ samples/
 *.pdf
 *.epub
 *.report.txt
+
+# macOS
+.DS_Store
