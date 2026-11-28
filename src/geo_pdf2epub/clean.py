@@ -6,7 +6,7 @@ import re
 from collections import Counter, defaultdict
 from statistics import median
 
-from .models import Note, NoteKind, RawLine, plain
+from .models import Note, NoteKind, RawLine, is_scene_mark, plain
 
 # How many lines from the top/bottom edge of a page can be furniture
 # (e.g. a running header and a page number on separate lines).
@@ -74,6 +74,10 @@ def remove_page_furniture(lines: list[RawLine]) -> tuple[list[RawLine], list[Not
                 groups[(side, key)].append(i)
     furniture: dict[int, tuple[str, str]] = {}  # line index -> group key
     for gkey, idxs in groups.items():
+        if is_scene_mark(gkey[1]):
+            # "* * *" at the top of many pages: sections that start on a new
+            # page, not a running header. paragraphs.py makes scene breaks.
+            continue
         y = median(lines[i].y0 for i in idxs)
         at_y = [i for i in idxs if abs(lines[i].y0 - y) <= Y_TOLERANCE]
         if len({lines[i].page for i in at_y}) >= MIN_REPEATS:

@@ -80,3 +80,11 @@ def test_drops_blank_lines() -> None:
     kept, notes = remove_page_furniture([*body(0), line(0, 500, "   ")])
     assert texts(kept) == texts(body(0))
     assert notes == []
+
+
+def test_keeps_scene_break_at_top_of_many_pages() -> None:
+    # Sections that each start on a new page with "* * *" (Céline).
+    lines = [ln for p in range(4) for ln in [line(p, 30, "* * *"), *body(p)]]
+    kept, notes = remove_page_furniture(lines)
+    assert texts(kept).count("* * *") == 4
+    assert notes == []

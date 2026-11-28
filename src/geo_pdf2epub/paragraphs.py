@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from statistics import median
 
 from .hyphens import HYPHENS, Dehyphenator
-from .models import Note, NoteKind, Paragraph, ParagraphKind, RawLine, plain
+from .models import Note, NoteKind, Paragraph, ParagraphKind, RawLine, is_scene_mark, plain
 from .quotes import quote_paragraphs
 
 # A line starting this far right of the left margin (points) is indented.
@@ -26,7 +26,6 @@ HEADING_SIZE = 1.5
 QUOTE_SIZE = 0.5
 
 _DIALOGUE = re.compile(r"[–—]")
-_SCENE_MARK = re.compile(r"[*•·#~\s]+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,7 +121,7 @@ def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]
         bare = plain(text)  # for matching; `text` keeps the style markers
         kind = ParagraphKind.HEADING if layout.heading(line) else ParagraphKind.TEXT
 
-        if _SCENE_MARK.fullmatch(bare):
+        if is_scene_mark(bare):
             scene_break(line.page)
             prev = None
             continue

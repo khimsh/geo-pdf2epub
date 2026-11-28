@@ -23,8 +23,13 @@ def _without_label(text: str, label: str) -> str:
 
 
 def _marker(label: str) -> re.Pattern[str]:
-    """`label` glued to the end of a word or quote: "სიმიტარი9", "მთაზე“5"."""
-    return re.compile(rf"(?<=[^\s\d(\[–—-]){label}(?=[\s.,;:!?)»“”\"']|$)")
+    """`label` glued to the end of a word or quote: "სიმიტარი9", "მთაზე“5".
+
+    Style markers may follow it ("ფეხსაცმელი.1" at the end of an italic line).
+    """
+    return re.compile(
+        rf"(?<=[^\s\d(\[–—-]){label}(?=[\ue010-\ue013]*(?:[\s.,;:!?)»“”\"']|$))"
+    )
 
 
 def extract_footnotes(

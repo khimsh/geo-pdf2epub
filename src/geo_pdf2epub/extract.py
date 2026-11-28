@@ -20,6 +20,10 @@ _ITALIC_NAMES = ("italic", "oblique", "kursiv")
 # don't show it, but each glyph's box leans left of its origin by about
 # slant × descender × size. Upright text measures 0, typical slants 0.2-0.33.
 _MIN_SLANT = 0.15
+# Widely justified lines can come out of PyMuPDF as several pieces on one
+# baseline ("გასკდნენ," | "გაფრინდნენ" | ...). Pieces closer than this many
+# font sizes are rejoined; wider gaps are kept apart (e.g. columns).
+_MAX_WORD_GAP = 2.5
 
 # PDFs often map glyphs to odd code points: a plain space comes out as a
 # no-break space, a plain hyphen as a soft hyphen (U+00AD), even mid-word.
@@ -72,7 +76,42 @@ def _page_lines(page: pymupdf.Page, index: int) -> list[RawLine]:
             raw = _make_line({"bbox": line["bbox"], "spans": spans}, index)
             if raw is not None:
                 result.append(raw)
-    return result
+    return merge_split_lines(result)
+
+
+def merge_split_lines(lines: list[RawLine]) -> list[RawLine]:
+    """Rejoin consecutive pieces of one visual line (same baseline, side by side)."""
+    out: list[RawLine] = []
+    for line in lines:
+        prev = out[-1] if out else None
+        if (
+            prev is not None
+            and prev.page == line.page
+            and abs(prev.y0 - line.y0) < 0.5 * min(prev.height, line.height)
+            and prev.x1 - 1 <= line.x0 <= prev.x1 + _MAX_WORD_GAP * prev.font_size
+        ):
+            out[-1] = _merge(prev, line)
+        else:
+            out.append(line)
+    return out
+
+
+def _merge(a: RawLine, b: RawLine) -> RawLine:
+    main = a if len(a.text.strip()) >= len(b.text.strip()) else b
+    gap = b.x0 - a.x1
+    sep = " " if gap > 0.15 * a.font_size and not a.text.endswith(" ") else ""
+    return RawLine(
+        page=a.page,
+        text=a.text.rstrip() + sep + b.text.lstrip() if sep else a.text + b.text,
+        x0=a.x0,
+        y0=min(a.y0, b.y0),
+        x1=b.x1,
+        y1=max(a.y1, b.y1),
+        font_size=main.font_size,
+        font=main.font,
+        bold=main.bold,
+        italic=main.italic,
+    )
 
 
 def char_slant(char: dict[str, Any], span: dict[str, Any]) -> float:

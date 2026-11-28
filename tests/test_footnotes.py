@@ -97,3 +97,14 @@ def test_epub_renders_noteref_and_footnote() -> None:
     assert '<aside epub:type="footnote" id="fn1">' in html
     assert "სიმიტარი – მოხრილი ხმალი." in html
     assert "" not in html
+
+
+def test_marker_at_end_of_italic_line() -> None:
+    # "ფეხსაცმელი.1" closes an italic (slanted) line: a style marker follows.
+    lines = [
+        *body(0, "მძიმე ბერეტი და ფეხსაცმელი.1"),
+        line(0, 520, "1 ლექსები თარგმნა ბაჩანა ჩაბრაძემ.", 10.0),
+    ]
+    kept, fns, _ = extract_footnotes(lines)
+    assert [f.label for f in fns] == ["1"]
+    assert kept[-1].text == f"მძიმე ბერეტი და ფეხსაცმელი.{footnote_ref(1)}"

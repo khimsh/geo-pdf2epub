@@ -98,6 +98,14 @@ def plain(text: str) -> str:
     return STYLE_MARK.sub("", text)
 
 
+# A line that is only a scene-break ornament: "* * *", "•••", "#".
+SCENE_MARK = re.compile(r"[*•·#~\s]+")
+
+
+def is_scene_mark(text: str) -> bool:
+    return SCENE_MARK.fullmatch(plain(text)) is not None and bool(text.strip())
+
+
 @dataclass(slots=True)
 class Chapter:
     title: str

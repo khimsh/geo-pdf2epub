@@ -18,6 +18,7 @@ from .models import (
     STYLE_MARK,
     Chapter,
     ParagraphKind,
+    footnote_ref,
     plain,
 )
 
@@ -36,6 +37,46 @@ blockquote p:first-child, blockquote p.verse, blockquote p.attribution { text-in
 p.verse { text-align: left; margin: 0.5em 0; }
 p.attribution { text-align: right; font-style: italic; margin-top: 0.5em; }
 """
+
+
+# E-readers load one XHTML file at a time; big files make page turns slow,
+# and older readers (Adobe RMSDK, old Kobos) reject files over ~300 KB. Long
+# chapters are split into files of about this many bytes of text (markup
+# adds ~15%).
+PART_BYTES = 150_000
+# Prefer cutting at a scene break; past this many bytes, cut at any paragraph.
+PART_BYTES_MAX = 220_000
+
+
+def split_parts(chapter: Chapter, budget: int = PART_BYTES) -> list[Chapter]:
+    """Split a long chapter into parts, preferably at scene breaks.
+
+    Each part keeps the chapter's title and gets the footnotes referenced in
+    it. A cut never falls inside a block quote.
+    """
+    hard = budget * PART_BYTES_MAX // PART_BYTES
+    parts: list[Chapter] = [Chapter(title=chapter.title)]
+    size = 0
+    for i, p in enumerate(chapter.paragraphs):
+        prev = chapter.paragraphs[i - 1] if i else None
+        can_cut = bool(parts[-1].paragraphs) and not (
+            p.kind.quoted and prev is not None and prev.kind.quoted
+        )
+        if can_cut and (
+            (size >= budget and p.kind == ParagraphKind.SCENE_BREAK)
+            or (size >= hard and p.kind == ParagraphKind.TEXT)
+        ):
+            parts.append(Chapter(title=chapter.title))
+            size = 0
+        parts[-1].paragraphs.append(p)
+        size += len(p.text.encode())
+
+    texts = ["\n".join(x.text for x in part.paragraphs) for part in parts]
+    for fn in chapter.footnotes:
+        ref = footnote_ref(fn.id)
+        owner = next((pt for pt, t in zip(parts, texts) if ref in t), parts[-1])
+        owner.footnotes.append(fn)
+    return parts
 
 
 def build_epub(
@@ -61,22 +102,29 @@ def build_epub(
     )
     book.add_item(style)
 
-    files = [f"chapter_{number:03}.xhtml" for number in range(1, len(chapters) + 1)]
+    # (part, file, is first part of its chapter); chapter_001.xhtml,
+    # then chapter_001_002.xhtml ... for the rest of a long chapter.
+    files: list[tuple[Chapter, str, bool]] = []
+    for number, chapter in enumerate(chapters, start=1):
+        for k, part in enumerate(split_parts(chapter), start=1):
+            name = f"chapter_{number:03}.xhtml" if k == 1 else f"chapter_{number:03}_{k:03}.xhtml"
+            files.append((part, name, k == 1))
     # footnote id -> (label, file holding its text), for links across files
     targets = {
-        fn.id: (fn.label, file)
-        for chapter, file in zip(chapters, files)
-        for fn in chapter.footnotes
+        fn.id: (fn.label, file) for part, file, _ in files for fn in part.footnotes
     }
     items: list[epub.EpubHtml] = []
-    for chapter, file in zip(chapters, files):
-        item = epub.EpubHtml(title=chapter.title, file_name=file, lang=language)
-        item.content = _chapter_html(chapter, file, targets)
+    toc: list[epub.EpubHtml] = []
+    for part, file, first in files:
+        item = epub.EpubHtml(title=part.title, file_name=file, lang=language)
+        item.content = _chapter_html(part, file, targets, continued=not first)
         item.add_item(style)
         book.add_item(item)
         items.append(item)
+        if first:
+            toc.append(item)
 
-    book.toc = items
+    book.toc = toc
     book.add_item(epub.EpubNcx())
     book.add_item(epub.EpubNav())
     book.spine = ["nav", *items]
@@ -114,8 +162,12 @@ def _styled(text: str, render: Callable[[str], str]) -> str:
 
 
 def _chapter_html(
-    chapter: Chapter, file: str, targets: dict[int, tuple[str, str]]
+    chapter: Chapter,
+    file: str,
+    targets: dict[int, tuple[str, str]],
+    continued: bool = False,
 ) -> str:
+    """XHTML body of one file. A `continued` part of a chapter gets no h1."""
     def inline(text: str) -> str:
         """Escape text; footnote tokens become links, style markers <b>/<i>."""
         return _styled(text, links)
@@ -138,7 +190,9 @@ def _chapter_html(
     starts_with_heading = bool(chapter.paragraphs) and (
         chapter.paragraphs[0].kind == ParagraphKind.HEADING
     )
-    parts = [] if starts_with_heading else [f"<h1>{escape(chapter.title)}</h1>"]
+    parts = (
+        [] if starts_with_heading or continued else [f"<h1>{escape(chapter.title)}</h1>"]
+    )
     in_quote = False
     for paragraph in chapter.paragraphs:
         if paragraph.kind.quoted != in_quote:

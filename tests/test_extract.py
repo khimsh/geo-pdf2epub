@@ -39,3 +39,35 @@ def test_json_round_trip(sample_pdf: bytes) -> None:
 def test_cover_render(sample_pdf: bytes) -> None:
     jpeg = render_page_jpeg(sample_pdf, 0, width=400)
     assert jpeg[:3] == b"\xff\xd8\xff"  # JPEG magic bytes
+
+
+def test_merge_pieces_of_one_justified_line() -> None:
+    from geo_pdf2epub.extract import merge_split_lines
+    from geo_pdf2epub.models import RawLine
+
+    def piece(x0: float, x1: float, text: str, y: float = 456.0) -> RawLine:
+        return RawLine(page=7, text=text, x0=x0, y0=y, x1=x1, y1=y + 13, font_size=12.0, font="f")
+
+    pieces = [
+        piece(28, 88, "გასკდნენ,"),
+        piece(99, 174, "გაფრინდნენ"),
+        piece(185, 244, "საკუთარი"),
+        piece(256, 394, "გაზებით დატუმბულნი"),
+        piece(28, 384, "მოუსავლეთში.", y=473.0),  # next line: not merged
+    ]
+    merged = merge_split_lines(pieces)
+    assert [m.text for m in merged] == [
+        "გასკდნენ, გაფრინდნენ საკუთარი გაზებით დატუმბულნი",
+        "მოუსავლეთში.",
+    ]
+    assert (merged[0].x0, merged[0].x1) == (28, 394)
+
+
+def test_far_apart_pieces_stay_separate() -> None:
+    # Two columns on the same baseline: a gutter much wider than a word gap.
+    from geo_pdf2epub.extract import merge_split_lines
+    from geo_pdf2epub.models import RawLine
+
+    left = RawLine(page=0, text="მარცხენა", x0=28, y0=100, x1=200, y1=113, font_size=12.0, font="f")
+    right = RawLine(page=0, text="მარჯვენა", x0=260, y0=100, x1=420, y1=113, font_size=12.0, font="f")
+    assert len(merge_split_lines([left, right])) == 2
