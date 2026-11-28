@@ -13,13 +13,17 @@ from .models import FOOTNOTE_REF, Chapter, ParagraphKind
 _CSS = """
 body { line-height: 1.5; }
 p { margin: 0; text-indent: 1.5em; text-align: justify; }
-h1 + p, h2 + p, hr + p { text-indent: 0; }
+h1 + p, h2 + p, hr + p, blockquote + p { text-indent: 0; }
 h1 { text-align: center; margin: 2em 0 1em; }
 hr { border: none; text-align: center; margin: 1em 0; }
 hr::after { content: "* * *"; }
 a.noteref { text-decoration: none; }
 section.footnotes { margin-top: 2em; border-top: 1px solid; font-size: 0.85em; }
 section.footnotes p { text-indent: 0; }
+blockquote { margin: 1.5em 2em; font-size: 0.9em; }
+blockquote p:first-child, blockquote p.verse, blockquote p.attribution { text-indent: 0; }
+p.verse { text-align: left; margin: 0.5em 0; }
+p.attribution { text-align: right; font-style: italic; margin-top: 0.5em; }
 """
 
 
@@ -93,14 +97,27 @@ def _chapter_html(
         chapter.paragraphs[0].kind == ParagraphKind.HEADING
     )
     parts = [] if starts_with_heading else [f"<h1>{escape(chapter.title)}</h1>"]
+    in_quote = False
     for paragraph in chapter.paragraphs:
+        if paragraph.kind.quoted != in_quote:
+            in_quote = paragraph.kind.quoted
+            parts.append('<blockquote class="epigraph">' if in_quote else "</blockquote>")
         match paragraph.kind:
+            case ParagraphKind.QUOTE:
+                parts.append(f"<p>{inline(paragraph.text)}</p>")
+            case ParagraphKind.VERSE:
+                lines = "<br/>".join(inline(ln) for ln in paragraph.text.split("\n"))
+                parts.append(f'<p class="verse">{lines}</p>')
+            case ParagraphKind.ATTRIBUTION:
+                parts.append(f'<p class="attribution">{inline(paragraph.text)}</p>')
             case ParagraphKind.SCENE_BREAK:
                 parts.append("<hr/>")
             case ParagraphKind.HEADING:
                 parts.append(f"<h2>{inline(paragraph.text)}</h2>")
             case ParagraphKind.TEXT:
                 parts.append(f"<p>{inline(paragraph.text)}</p>")
+    if in_quote:
+        parts.append("</blockquote>")
     if chapter.footnotes:
         parts.append('<section class="footnotes" epub:type="footnotes">')
         for fn in chapter.footnotes:

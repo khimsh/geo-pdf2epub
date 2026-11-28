@@ -44,6 +44,14 @@ class ParagraphKind(StrEnum):
     TEXT = "text"
     HEADING = "heading"
     SCENE_BREAK = "scene_break"  # "* * *" or a large gap
+    # Epigraphs and quoted passages (smaller type than the body):
+    QUOTE = "quote"  # prose
+    VERSE = "verse"  # poem lines, separated by "\n"
+    ATTRIBUTION = "attribution"  # "დჰამაპადა (93)"
+
+    @property
+    def quoted(self) -> bool:
+        return self in (ParagraphKind.QUOTE, ParagraphKind.VERSE, ParagraphKind.ATTRIBUTION)
 
 
 @dataclass(slots=True)

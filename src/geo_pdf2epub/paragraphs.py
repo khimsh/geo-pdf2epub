@@ -9,6 +9,7 @@ from statistics import median
 
 from .hyphens import HYPHENS, Dehyphenator
 from .models import Note, NoteKind, Paragraph, ParagraphKind, RawLine
+from .quotes import quote_paragraphs
 
 # A line starting this far right of the left margin (points) is indented.
 INDENT_MIN = 5.0
@@ -21,6 +22,8 @@ SHORT_LINE = 0.1
 SCENE_GAP = 1.5
 # Font sizes this much larger than the body text are headings.
 HEADING_SIZE = 1.5
+# Font sizes this much smaller are epigraphs and quotes (see quotes.py).
+QUOTE_SIZE = 0.5
 
 _DIALOGUE = re.compile(r"[–—]")
 _SCENE_MARK = re.compile(r"[*•·#~\s]+")
@@ -69,6 +72,9 @@ class Layout:
     def heading(self, line: RawLine) -> bool:
         return line.font_size >= self.body_size + HEADING_SIZE
 
+    def small(self, line: RawLine) -> bool:
+        return line.font_size <= self.body_size - QUOTE_SIZE
+
 
 def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]:
     """Group consecutive lines into paragraphs.
@@ -79,7 +85,9 @@ def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]
     unindented dash is a mid-paragraph "–" that wrapped to the line start).
     A large vertical gap or a line like "* * *" becomes a SCENE_BREAK;
     larger-than-body lines become HEADINGs, and a heading that wraps onto
-    a second line stays one heading. An unindented paragraph at the top of a page in a book
+    a second line stays one heading. Runs of smaller-than-body lines are
+    epigraphs or quotes, split into QUOTE / VERSE / ATTRIBUTION by
+    `quote_paragraphs`. An unindented paragraph at the top of a page in a book
     that indents paragraphs may be a scene break hidden by the page break,
     so it gets a Note.
 
@@ -101,7 +109,15 @@ def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]
         if paras and paras[-1].kind != ParagraphKind.SCENE_BREAK:
             paras.append(Paragraph(text="", page=page, kind=ParagraphKind.SCENE_BREAK))
 
+    quote: list[RawLine] = []
     for line in lines:
+        if layout.small(line):
+            quote.append(line)
+            continue
+        if quote:
+            paras.extend(quote_paragraphs(quote, dehyphenator, layout.right))
+            quote, prev = [], None  # the next body line starts a paragraph
+
         text = line.text.strip()
         kind = ParagraphKind.HEADING if layout.heading(line) else ParagraphKind.TEXT
 
@@ -162,6 +178,7 @@ def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]
             if note:
                 notes.append(note)
         prev = line
+    paras.extend(quote_paragraphs(quote, dehyphenator, layout.right))
 
     if paras and paras[-1].kind == ParagraphKind.SCENE_BREAK:
         paras.pop()

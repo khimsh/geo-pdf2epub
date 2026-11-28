@@ -32,7 +32,8 @@ After an intended output change, update snapshots with `uv run pytest --snapshot
 PDF → extract.py      RawLine (text, position, font size)
     → clean.py        drop headers / footers / page numbers
     → footnotes.py    move footnotes out, link their markers
-    → paragraphs.py   join lines (+ hyphens.py: dehyphenate)
+    → paragraphs.py   join lines (+ hyphens.py: dehyphenate,
+                      quotes.py: epigraphs, verse, attributions)
     → chapters.py     split into chapters at headings
     → epub.py         EPUB bytes (+ cover)
 every stage returns Notes → report.py → book.report.txt
