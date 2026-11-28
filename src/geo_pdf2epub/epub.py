@@ -37,6 +37,7 @@ blockquote { margin: 1.5em 2em; font-size: 0.9em; }
 blockquote p:first-child, blockquote p.verse, blockquote p.attribution { text-indent: 0; }
 p.verse { text-align: left; margin: 0.5em 0; }
 p.attribution { text-align: right; font-style: italic; margin-top: 0.5em; }
+p.poem { text-indent: 0; text-align: left; margin: 1em 0 1em 2em; }
 """
 
 
@@ -60,8 +61,10 @@ def split_parts(chapter: Chapter, budget: int = PART_BYTES) -> list[Chapter]:
     size = 0
     for i, p in enumerate(chapter.paragraphs):
         prev = chapter.paragraphs[i - 1] if i else None
+        poem = ParagraphKind.POEM
         can_cut = bool(parts[-1].paragraphs) and not (
-            p.kind.quoted and prev is not None and prev.kind.quoted
+            prev is not None
+            and (p.kind.quoted and prev.kind.quoted or p.kind == poem and prev.kind == poem)
         )
         if can_cut and (
             (size >= budget and p.kind == ParagraphKind.SCENE_BREAK)
@@ -221,6 +224,9 @@ def _chapter_html(
             case ParagraphKind.VERSE:
                 lines = "<br/>".join(inline(ln) for ln in paragraph.text.split("\n"))
                 parts.append(f'<p class="verse">{lines}</p>')
+            case ParagraphKind.POEM:
+                lines = "<br/>".join(inline(ln) for ln in paragraph.text.split("\n"))
+                parts.append(f'<p class="poem">{lines}</p>')
             case ParagraphKind.ATTRIBUTION:
                 parts.append(f'<p class="attribution">{inline(paragraph.text)}</p>')
             case ParagraphKind.SCENE_BREAK:

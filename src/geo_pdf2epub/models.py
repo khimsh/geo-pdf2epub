@@ -48,6 +48,8 @@ class ParagraphKind(StrEnum):
     QUOTE = "quote"  # prose
     VERSE = "verse"  # poem lines, separated by "\n"
     ATTRIBUTION = "attribution"  # "დჰამაპადა (93)"
+    # A poem in body-size type inside the text (verse.py); lines split by "\n".
+    POEM = "poem"
 
     @property
     def quoted(self) -> bool:
@@ -119,6 +121,7 @@ class NoteKind(StrEnum):
     HEADER_FOOTER = "header_footer"
     FOOTNOTE = "footnote"
     METADATA = "metadata"
+    VERSE = "verse"
     OTHER = "other"
 
 

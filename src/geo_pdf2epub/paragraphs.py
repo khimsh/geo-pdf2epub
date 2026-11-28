@@ -10,6 +10,7 @@ from statistics import median
 from .hyphens import HYPHENS, Dehyphenator
 from .models import Note, NoteKind, Paragraph, ParagraphKind, RawLine, is_scene_mark, plain
 from .quotes import quote_paragraphs
+from .verse import attribution_after, verse_runs
 
 # A line starting this far right of the left margin (points) is indented.
 INDENT_MIN = 5.0
@@ -104,12 +105,73 @@ def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]
     notes: list[Note] = []
     prev: RawLine | None = None
 
+    # Poems in body-size type: line index -> poem number; and their sources.
+    poem_of: dict[int, int] = {}
+    sources: set[int] = set()
+    for n, run in enumerate(
+        verse_runs(
+            lines,
+            right=layout.right,
+            width=layout.right - layout.left,
+            spacing=layout.spacing,
+            is_body=lambda ln: not layout.small(ln) and not layout.heading(ln),
+            is_dialogue=lambda t: _DIALOGUE.match(t) is not None,
+        )
+    ):
+        for i in run:
+            poem_of[i] = n
+        source = attribution_after(
+            lines, run, width=layout.right - layout.left, spacing=layout.spacing
+        )
+        if source is not None:
+            sources.add(source)
+        first = plain(lines[run[0]].text).strip()
+        notes.append(
+            Note(
+                page=lines[run[0]].page,
+                kind=NoteKind.VERSE,
+                context=first[:40],
+                decision=f"poem: {len(run)} lines kept as verse",
+            )
+        )
+
     def scene_break(page: int) -> None:
         if paras and paras[-1].kind != ParagraphKind.SCENE_BREAK:
             paras.append(Paragraph(text="", page=page, kind=ParagraphKind.SCENE_BREAK))
 
     quote: list[RawLine] = []
-    for line in lines:
+    for i, line in enumerate(lines):
+        if i in sources:
+            paras.append(
+                Paragraph(
+                    text=line.text.strip(),
+                    page=line.page,
+                    kind=ParagraphKind.ATTRIBUTION,
+                    font_size=line.font_size,
+                )
+            )
+            prev = None
+            continue
+        if i in poem_of:
+            text = line.text.strip()
+            same_poem = i > 0 and poem_of.get(i - 1) == poem_of[i] and paras
+            stanza_gap = (
+                prev is not None
+                and line.page == prev.page
+                and line.y0 - prev.y0 > SCENE_GAP * layout.spacing
+            )
+            if same_poem and not stanza_gap:
+                paras[-1].text += "\n" + text
+            else:
+                paras.append(
+                    Paragraph(
+                        text=text, page=line.page, kind=ParagraphKind.POEM, font_size=line.font_size
+                    )
+                )
+            prev = line
+            continue
+        if prev is not None and (i - 1) in poem_of:
+            prev = None  # the line after a poem starts a paragraph
         if layout.small(line):
             quote.append(line)
             continue

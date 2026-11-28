@@ -162,6 +162,9 @@ def main() -> int:
         diff_file = BASELINE / f"{name}.diff"
         print(f"\n== {name}")
         if args.update or not stats_file.exists():
+            if new_stats["epubcheck"] == "not run" and stats_file.exists():
+                # Updating without EPUBCheck keeps the last validation result.
+                new_stats["epubcheck"] = json.loads(stats_file.read_text()).get("epubcheck")
             stats_file.write_text(json.dumps(new_stats, ensure_ascii=False, indent=1))
             text_file.write_text("\n".join(new_text) + "\n")
             diff_file.unlink(missing_ok=True)
