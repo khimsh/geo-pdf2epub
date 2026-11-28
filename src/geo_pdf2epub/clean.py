@@ -27,7 +27,7 @@ def _furniture_key(text: str) -> str:
     return " ".join(_DIGITS.sub(" ", text).split()).strip(_TRIM)
 
 
-def _body_font_size(lines: list[RawLine]) -> float:
+def body_font_size(lines: list[RawLine]) -> float:
     sizes: Counter[float] = Counter()
     for line in lines:
         sizes[round(line.font_size, 1)] += len(line.text)
@@ -53,7 +53,7 @@ def remove_page_furniture(lines: list[RawLine]) -> tuple[list[RawLine], list[Not
     lines = [line for line in lines if line.text.strip()]
     if not lines:
         return [], []
-    body_size = _body_font_size(lines)
+    body_size = body_font_size(lines)
 
     pages: dict[int, list[int]] = defaultdict(list)
     for i, line in enumerate(lines):

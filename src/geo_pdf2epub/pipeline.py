@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from . import chapters, clean, epub, extract, paragraphs
+from . import chapters, clean, epub, extract, footnotes, paragraphs
 from .models import Note, RawLine
 
 
@@ -49,9 +49,11 @@ def convert_lines(
 
     lines, n = clean.remove_page_furniture(lines)
     notes += n
+    lines, fns, n = footnotes.extract_footnotes(lines)
+    notes += n
     paras, n = paragraphs.build_paragraphs(lines)
     notes += n
-    chaps, n = chapters.split_chapters(paras, default_title=title)
+    chaps, n = chapters.split_chapters(paras, default_title=title, footnotes=fns)
     notes += n
 
     book = epub.build_epub(chaps, title=title, author=author, cover_jpeg=cover_jpeg)

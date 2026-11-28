@@ -7,6 +7,7 @@ Nothing here touches files, so each stage is easy to test.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 
@@ -52,16 +53,42 @@ class Paragraph:
     kind: ParagraphKind = ParagraphKind.TEXT
 
 
+@dataclass(frozen=True, slots=True)
+class Footnote:
+    """A footnote moved out of the page body.
+
+    Its marker in the body text is replaced by `footnote_ref(id)`, a token
+    the EPUB stage turns into a link. `id` is unique in the book; `label` is
+    what the book printed ("9"), which may restart per chapter.
+    """
+
+    id: int
+    label: str
+    text: str
+    page: int
+
+
+# Private-use characters: never in real text, not letters, survive joining.
+_REF_OPEN, _REF_CLOSE = "\ue000", "\ue001"
+FOOTNOTE_REF = re.compile(f"{_REF_OPEN}(\\d+){_REF_CLOSE}")
+
+
+def footnote_ref(footnote_id: int) -> str:
+    return f"{_REF_OPEN}{footnote_id}{_REF_CLOSE}"
+
+
 @dataclass(slots=True)
 class Chapter:
     title: str
     paragraphs: list[Paragraph] = field(default_factory=list)
+    footnotes: list[Footnote] = field(default_factory=list)
 
 
 class NoteKind(StrEnum):
     HYPHEN = "hyphen"
     HEADING = "heading"
     HEADER_FOOTER = "header_footer"
+    FOOTNOTE = "footnote"
     OTHER = "other"
 
 
