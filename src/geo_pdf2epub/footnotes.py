@@ -8,13 +8,18 @@ from dataclasses import replace
 
 from .clean import body_font_size
 from .hyphens import Dehyphenator
-from .models import Footnote, Note, NoteKind, RawLine, footnote_ref
+from .models import Footnote, Note, NoteKind, RawLine, footnote_ref, plain
 
 # Footnote text is at least this much smaller than the body text (points).
 SMALLER_BY = 0.5
 
 # "9 სიმიტარი – ..." at the start of a footnote line.
 _START = re.compile(r"\s*(\d{1,3})\s+(.*)", re.DOTALL)
+
+
+def _without_label(text: str, label: str) -> str:
+    """Footnote text without its leading number, keeping style markers."""
+    return re.sub(rf"^((?:\s|[\ue010-\ue013])*){label}\s*", r"\1", text, count=1).strip()
 
 
 def _marker(label: str) -> re.Pattern[str]:
@@ -60,9 +65,9 @@ def extract_footnotes(
         # is also a marker in the body text.
         groups: list[tuple[str, list[str]]] = []
         for i in block:
-            m = _START.match(lines[i].text)
+            m = _START.match(plain(lines[i].text))
             if m and any(_marker(m.group(1)).search(out[b].text) for b in body):
-                groups.append((m.group(1), [m.group(2).strip()]))
+                groups.append((m.group(1), [_without_label(lines[i].text, m.group(1))]))
             elif groups:
                 groups[-1][1].append(lines[i].text.strip())
             else:

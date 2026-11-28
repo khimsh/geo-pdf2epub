@@ -6,7 +6,7 @@ import re
 from collections import Counter, defaultdict
 from statistics import median
 
-from .models import Note, NoteKind, RawLine
+from .models import Note, NoteKind, RawLine, plain
 
 # How many lines from the top/bottom edge of a page can be furniture
 # (e.g. a running header and a page number on separate lines).
@@ -24,7 +24,7 @@ _TRIM = " \t-–—|·."
 
 def _furniture_key(text: str) -> str:
     """Text with page numbers stripped, so "12 სიყვარული" == "13 სიყვარული"."""
-    return " ".join(_DIGITS.sub(" ", text).split()).strip(_TRIM)
+    return " ".join(_DIGITS.sub(" ", plain(text)).split()).strip(_TRIM)
 
 
 def body_font_size(lines: list[RawLine]) -> float:
@@ -37,7 +37,7 @@ def body_font_size(lines: list[RawLine]) -> float:
 def _is_page_number(line: RawLine, body_size: float) -> bool:
     # Larger-than-body numbers are chapter headings ("1", "IV"), not page numbers.
     return (
-        _PAGE_NUMBER.fullmatch(line.text) is not None
+        _PAGE_NUMBER.fullmatch(plain(line.text)) is not None
         and line.font_size <= body_size + 0.5
     )
 
@@ -106,13 +106,13 @@ def remove_page_furniture(lines: list[RawLine]) -> tuple[list[RawLine], list[Not
             Note(
                 page=first.page,
                 kind=NoteKind.HEADER_FOOTER,
-                context=first.text.strip(),
+                context=plain(first.text).strip(),
                 decision=f"dropped {side} line from {len(idxs)} pages (y≈{y:.0f})",
             )
         )
     if page_numbers:
         nums = sorted(set(page_numbers))
-        sample = ", ".join(lines[i].text.strip() for i in nums[:5])
+        sample = ", ".join(plain(lines[i].text).strip() for i in nums[:5])
         notes.append(
             Note(
                 page=lines[nums[0]].page,

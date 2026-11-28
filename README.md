@@ -15,6 +15,9 @@ geo-pdf2epub undoes that layout:
 - **Footnotes**: they become EPUB popups linked from their markers
 - **Chapters**: chapters come from the headings (`თავი I`, …), with a table of contents
 - **Scene breaks**: shown as `* * *`
+- **Bold and italics**: carried over from the PDF (`<b>Märklin</b>-ის`), detected
+  from font flags, font names, or slanted glyphs (the fake italic Word makes
+  for fonts without an italic)
 - **Epigraphs and poems**: styled as block quotes, with verse line breaks and
   right-aligned attributions
 - **Cover**: rendered from the first page
@@ -104,7 +107,8 @@ names that contain spaces.
 ### Inspecting a PDF
 
 If a book converts badly, look at what the converter sees: each line's
-position and font size.
+position and font size, with bold and italic runs shown as `**bold**` and
+`_italic_`.
 
 ```bash
 geo-pdf2epub lines book.pdf -p 12 -p 13       # lines on pages 12 and 13

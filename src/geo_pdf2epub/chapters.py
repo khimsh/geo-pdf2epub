@@ -13,6 +13,7 @@ from .models import (
     Paragraph,
     ParagraphKind,
     footnote_ref,
+    plain,
 )
 
 # "თავი I", "თავი 12", "თავი პირველი", "ნაწილი მეორე", "I", "12", "ეპილოგი".
@@ -54,13 +55,13 @@ def split_chapters(
         if p.kind != ParagraphKind.HEADING:
             return False
         by_size = level is not None and abs(p.font_size - level) < 0.3
-        by_text = _CHAPTER_TEXT.fullmatch(p.text.strip()) is not None
+        by_text = _CHAPTER_TEXT.fullmatch(plain(p.text).strip()) is not None
         if by_size and not by_text:
             notes.append(
                 Note(
                     page=p.page,
                     kind=NoteKind.HEADING,
-                    context=p.text,
+                    context=plain(p.text),
                     decision=f"chapter: same size as other chapter headings ({level}pt)",
                 )
             )
@@ -70,7 +71,7 @@ def split_chapters(
     front: list[Paragraph] = []
     for p in paragraphs:
         if starts_chapter(p):
-            chapters.append(Chapter(title=p.text.strip()))
+            chapters.append(Chapter(title=plain(p.text).strip()))
             continue
         current = chapters[-1].paragraphs if chapters else front
         if p.kind == ParagraphKind.SCENE_BREAK and not current:
@@ -80,7 +81,7 @@ def split_chapters(
                 Note(
                     page=p.page,
                     kind=NoteKind.HEADING,
-                    context=p.text,
+                    context=plain(p.text),
                     decision="heading kept inside "
                     + ("the opening section" if not chapters else "its chapter"),
                 )

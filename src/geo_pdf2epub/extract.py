@@ -7,11 +7,19 @@ from typing import Any
 
 import pymupdf
 
-from .models import RawLine
+from .models import BOLD_OFF, BOLD_ON, ITALIC_OFF, ITALIC_ON, RawLine
 
 # PyMuPDF span flag bits
 _FLAG_ITALIC = 1 << 1
 _FLAG_BOLD = 1 << 4
+# Font name parts that mean a style, for fonts whose flags don't say so.
+_BOLD_NAMES = ("bold", "black", "heavy", "semibold", "demibold")
+_ITALIC_NAMES = ("italic", "oblique", "kursiv")
+# Synthetic italic: a regular font slanted by the text matrix (Word does this
+# for fonts without an italic, e.g. "1 0 0.3333 1 x y Tm"). Fonts and flags
+# don't show it, but each glyph's box leans left of its origin by about
+# slant × descender × size. Upright text measures 0, typical slants 0.2-0.33.
+_MIN_SLANT = 0.15
 
 # PDFs often map glyphs to odd code points: a plain space comes out as a
 # no-break space, a plain hyphen as a soft hyphen (U+00AD), even mid-word.
@@ -52,29 +60,105 @@ def extract_lines(pdf_bytes: bytes, pages: list[int] | None = None) -> list[RawL
 
 
 def _page_lines(page: pymupdf.Page, index: int) -> list[RawLine]:
-    data: dict[str, Any] = page.get_text("dict", sort=True)
+    # "rawdict" has per-character boxes, needed to see slanted (fake italic) text.
+    data: dict[str, Any] = page.get_text("rawdict", sort=True)
     result: list[RawLine] = []
     for block in data["blocks"]:
         if block.get("type") != 0:  # 0 = text, 1 = image
             continue
         for line in block["lines"]:
-            raw = _make_line(line, index)
+            upright = tuple(line["dir"]) == (1.0, 0.0)
+            spans = [part for s in line["spans"] for part in split_slanted(s, upright)]
+            raw = _make_line({"bbox": line["bbox"], "spans": spans}, index)
             if raw is not None:
                 result.append(raw)
     return result
+
+
+def char_slant(char: dict[str, Any], span: dict[str, Any]) -> float:
+    """How far a glyph leans: 0 for upright text, ~0.33 for Word's fake italic."""
+    depth = -span["descender"] * span["size"]
+    if depth <= 0:
+        return 0.0
+    return float((char["origin"][0] - char["bbox"][0]) / depth)
+
+
+def split_slanted(span: dict[str, Any], upright: bool = True) -> list[dict[str, Any]]:
+    """Turn a rawdict span into "dict"-style spans, split where slant changes.
+
+    Each part gets "text" and a "slanted" flag; spaces join the run they're in.
+    """
+    parts: list[dict[str, Any]] = []
+    for char in span["chars"]:
+        c: str = char["c"]
+        slanted = upright and not c.isspace() and char_slant(char, span) >= _MIN_SLANT
+        if parts and (c.isspace() or parts[-1]["slanted"] == slanted):
+            parts[-1]["text"] += c
+        else:
+            parts.append({**span, "text": c, "slanted": slanted, "chars": None})
+    return parts
+
+
+def span_style(span: dict[str, Any]) -> tuple[bool, bool]:
+    """(bold, italic) of a span, from its flags, its font name or its slant."""
+    name = span["font"].lower()
+    bold = bool(span["flags"] & _FLAG_BOLD) or any(n in name for n in _BOLD_NAMES)
+    italic = (
+        bool(span["flags"] & _FLAG_ITALIC)
+        or any(n in name for n in _ITALIC_NAMES)
+        or bool(span.get("slanted"))
+    )
+    return bold, italic
+
+
+def styled_text(spans: list[dict[str, Any]]) -> str:
+    """Join span texts, marking bold/italic runs with style markers.
+
+    Whitespace stays outside a run ("სიტყვა <b>Märklin</b>-ის"), and every
+    run is closed at the end of the line, so each line is self-contained.
+    """
+    out: list[str] = []
+    bold = italic = False
+    pending = ""  # whitespace between runs, placed after closing markers
+    for span in spans:
+        text: str = span["text"]
+        core = text.strip()
+        if not core:
+            pending += text
+            continue
+        lead, trail = text[: len(text) - len(text.lstrip())], text[len(text.rstrip()) :]
+        want_bold, want_italic = span_style(span)
+        if italic and not want_italic:
+            out.append(ITALIC_OFF)
+        if bold and not want_bold:
+            out.append(BOLD_OFF)
+        out.append(pending + lead)
+        if want_bold and not bold:
+            out.append(BOLD_ON)
+        if want_italic and not italic:
+            out.append(ITALIC_ON)
+        out.append(core)
+        bold, italic, pending = want_bold, want_italic, trail
+    if italic:
+        out.append(ITALIC_OFF)
+    if bold:
+        out.append(BOLD_OFF)
+    out.append(pending)
+    return "".join(out)
 
 
 def _make_line(line: dict[str, Any], page: int) -> RawLine | None:
     spans = [s for s in line["spans"] if s["text"]]
     # "�" in the text means a glyph had no Unicode mapping in the PDF;
     # it's kept so it's visible (a later stage could report it as a Note).
-    text = normalize_text("".join(s["text"] for s in spans))
+    text = normalize_text(styled_text(spans))
     if not text.strip():
         return None
 
     # The "main" span is the one with the most characters; a line with a
     # single italic word should still count as a regular line.
     main = max(spans, key=lambda s: len(s["text"].strip()))
+    main_bold, main_italic = span_style(main)
     chars_by_size: Counter[float] = Counter()
     for s in spans:
         chars_by_size[round(s["size"], 1)] += len(s["text"])
@@ -89,8 +173,8 @@ def _make_line(line: dict[str, Any], page: int) -> RawLine | None:
         y1=round(y1, 1),
         font_size=chars_by_size.most_common(1)[0][0],
         font=main["font"],
-        bold=bool(main["flags"] & _FLAG_BOLD),
-        italic=bool(main["flags"] & _FLAG_ITALIC),
+        bold=main_bold,
+        italic=main_italic,
     )
 
 

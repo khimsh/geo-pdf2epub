@@ -86,6 +86,18 @@ def footnote_ref(footnote_id: int) -> str:
     return f"{_REF_OPEN}{footnote_id}{_REF_CLOSE}"
 
 
+# Inline bold/italic from the PDF, kept in the text as private-use markers
+# that switch a style on or off. They travel through every stage with the
+# text; compare text with `plain()`, and epub.py turns them into <b>/<i>.
+BOLD_ON, BOLD_OFF, ITALIC_ON, ITALIC_OFF = "\ue010", "\ue011", "\ue012", "\ue013"
+STYLE_MARK = re.compile("[\ue010-\ue013]")
+
+
+def plain(text: str) -> str:
+    """Text without style markers, for matching and comparing."""
+    return STYLE_MARK.sub("", text)
+
+
 @dataclass(slots=True)
 class Chapter:
     title: str

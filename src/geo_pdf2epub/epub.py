@@ -4,11 +4,22 @@ from __future__ import annotations
 
 import io
 import re
+from collections.abc import Callable
 from html import escape
 
 from ebooklib import epub
 
-from .models import FOOTNOTE_REF, Chapter, ParagraphKind
+from .models import (
+    BOLD_OFF,
+    BOLD_ON,
+    FOOTNOTE_REF,
+    ITALIC_OFF,
+    ITALIC_ON,
+    STYLE_MARK,
+    Chapter,
+    ParagraphKind,
+    plain,
+)
 
 _CSS = """
 body { line-height: 1.5; }
@@ -75,10 +86,41 @@ def build_epub(
     return buffer.getvalue()
 
 
+def _styled(text: str, render: Callable[[str], str]) -> str:
+    """Turn style markers into well-nested <b>/<i> around rendered text.
+
+    Markers switch styles on and off independently, which can overlap
+    ("<b>a<i>b</b>c</i>"). Instead, whenever the style changes before
+    visible text, all open tags are closed and the new ones opened, so the
+    XHTML is always valid; empty runs produce no tags.
+    """
+    out: list[str] = []
+    want = {"b": False, "i": False}
+    open_: tuple[str, ...] = ()
+    for piece in re.split(f"({STYLE_MARK.pattern})", text):
+        if piece in (BOLD_ON, BOLD_OFF):
+            want["b"] = piece == BOLD_ON
+        elif piece in (ITALIC_ON, ITALIC_OFF):
+            want["i"] = piece == ITALIC_ON
+        elif piece:
+            tags = tuple(t for t in ("b", "i") if want[t])
+            if tags != open_ and piece.strip():  # spaces don't split a run
+                out.extend(f"</{t}>" for t in reversed(open_))
+                out.extend(f"<{t}>" for t in tags)
+                open_ = tags
+            out.append(render(piece))
+    out.extend(f"</{t}>" for t in reversed(open_))
+    return "".join(out)
+
+
 def _chapter_html(
     chapter: Chapter, file: str, targets: dict[int, tuple[str, str]]
 ) -> str:
     def inline(text: str) -> str:
+        """Escape text; footnote tokens become links, style markers <b>/<i>."""
+        return _styled(text, links)
+
+    def links(text: str) -> str:
         """Escape text and turn footnote tokens into EPUB 3 noteref links."""
 
         def link(m: re.Match[str]) -> str:
@@ -113,7 +155,8 @@ def _chapter_html(
             case ParagraphKind.SCENE_BREAK:
                 parts.append("<hr/>")
             case ParagraphKind.HEADING:
-                parts.append(f"<h2>{inline(paragraph.text)}</h2>")
+                # Headings are styled by CSS; PDF bold on them would double up.
+                parts.append(f"<h2>{inline(plain(paragraph.text))}</h2>")
             case ParagraphKind.TEXT:
                 parts.append(f"<p>{inline(paragraph.text)}</p>")
     if in_quote:

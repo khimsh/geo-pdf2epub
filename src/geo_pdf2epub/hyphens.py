@@ -13,7 +13,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from .models import Note, NoteKind
+from .models import Note, NoteKind, plain
 
 LETTER = "ა-ჺ"  # Mkhedruli
 _WORD = re.compile(rf"[{LETTER}]+(?:-[{LETTER}]+)*")
@@ -23,6 +23,10 @@ _LEADING = re.compile(rf"-(?=[{LETTER}])")  # "-რებივით": hyphen m
 _ENDS_IN_LETTER = re.compile(rf"[{LETTER}]$")
 SOFT_HYPHEN = "­"
 HYPHENS = ("-", SOFT_HYPHEN, "‐")
+
+# Style markers at a line's edges ("<b>არასო-</b>"), set aside while joining.
+_TRAILING_STYLE = re.compile("[\ue010-\ue013]+$")
+_LEADING_STYLE = re.compile("^[\ue010-\ue013]+")
 
 # Reduplications like "ცალ-ცალკე" need a first part this long; shorter ones
 # are usually syllables ("გო-გონა", "ნა-ნახი").
@@ -50,7 +54,7 @@ class Dehyphenator:
     def from_lines(cls, lines: Iterable[str]) -> Dehyphenator:
         """Count words, skipping the fragments next to hyphenated line breaks."""
         self = cls()
-        texts = [t.strip() for t in lines if t.strip()]
+        texts = [plain(t).strip() for t in lines if plain(t).strip()]
         for i, text in enumerate(texts):
             words = _WORD.findall(text)
             if i + 1 < len(texts) and breaks_word(text, texts[i + 1]):
@@ -65,30 +69,44 @@ class Dehyphenator:
         return self
 
     def join(self, text: str, nxt: str, page: int) -> tuple[str, Note | None]:
-        """Append line `nxt` to paragraph `text`, resolving a hyphen at the break."""
+        """Append line `nxt` to paragraph `text`, resolving a hyphen at the break.
+
+        Style markers at the break ("<b>არასო-</b>" / "<b>დეს</b>") are set
+        aside, so the hyphen and the letters around it are seen, and put back
+        at the join point.
+        """
+        trail_m, lead_m = _TRAILING_STYLE.search(text), _LEADING_STYLE.match(nxt)
+        trail = trail_m.group() if trail_m else ""
+        lead = lead_m.group() if lead_m else ""
+        left, sep, right, note = self._join(
+            text[: len(text) - len(trail)], nxt[len(lead) :], page
+        )
+        return left + trail + sep + lead + right, note
+
+    def _join(self, text: str, nxt: str, page: int) -> tuple[str, str, str, Note | None]:
+        """(text part, separator, next part, note) for a break without edge markers."""
         if text.endswith(SOFT_HYPHEN):  # discretionary hyphen: always join
-            return text[:-1] + nxt, None
+            return text[:-1], "", nxt, None
         if _LEADING.match(nxt) and _ENDS_IN_LETTER.search(text):
             text, nxt = text + "-", nxt[1:]
         if not text.endswith(HYPHENS):
-            return f"{text} {nxt}", None
+            return text, " ", nxt, None
 
         tail, head = _TAIL.search(text), _HEAD.match(nxt)
         if tail is None or head is None:
             # Not letters on both sides ("XX-" / "ე"): keep the hyphen as is.
-            return text + nxt, None
+            return text, "", nxt, None
         x, y = tail.group(1), head.group(0)
         keep, why = self._decide(x, y)
         if keep is None:
             self.unseen.append((page, f"{x}-{y}"))
             keep = False
-        joined = text[:-1] + ("-" if keep else "") + nxt
         note = (
             Note(page=page, kind=NoteKind.HYPHEN, context=f"{x}-|{y}", decision=why)
             if why
             else None
         )
-        return joined, note
+        return text[:-1], "-" if keep else "", nxt, note
 
     def _decide(self, x: str, y: str) -> tuple[bool | None, str | None]:
         """(keep hyphen?, note text). keep=None means no evidence either way."""

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from statistics import median
 
 from .hyphens import HYPHENS, Dehyphenator
-from .models import Note, NoteKind, Paragraph, ParagraphKind, RawLine
+from .models import Note, NoteKind, Paragraph, ParagraphKind, RawLine, plain
 from .quotes import quote_paragraphs
 
 # A line starting this far right of the left margin (points) is indented.
@@ -65,7 +65,7 @@ class Layout:
         A line ending in a hyphen continues on the next line however short
         it is (ragged-right text, or a long word wrapped early).
         """
-        if line.text.rstrip().endswith(HYPHENS):
+        if plain(line.text).rstrip().endswith(HYPHENS):
             return False
         return line.x1 < self.right - SHORT_LINE * (self.right - self.left)
 
@@ -119,9 +119,10 @@ def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]
             quote, prev = [], None  # the next body line starts a paragraph
 
         text = line.text.strip()
+        bare = plain(text)  # for matching; `text` keeps the style markers
         kind = ParagraphKind.HEADING if layout.heading(line) else ParagraphKind.TEXT
 
-        if _SCENE_MARK.fullmatch(text):
+        if _SCENE_MARK.fullmatch(bare):
             scene_break(line.page)
             prev = None
             continue
@@ -147,7 +148,7 @@ def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]
             prev is None
             or gap
             or layout.indented(line)
-            or (not uses_indent and _DIALOGUE.match(text) is not None)
+            or (not uses_indent and _DIALOGUE.match(bare) is not None)
             or layout.short(prev)
             or abs(line.font_size - prev.font_size) >= 0.5
             or kind != paras[-1].kind
@@ -160,13 +161,13 @@ def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]
                 and prev is not None
                 and layout.short(prev)
                 and not layout.indented(line)
-                and not _DIALOGUE.match(text)
+                and not _DIALOGUE.match(bare)
             ):
                 notes.append(
                     Note(
                         page=line.page,
                         kind=NoteKind.OTHER,
-                        context=text[:40],
+                        context=bare[:40],
                         decision="unindented paragraph at page top: possible scene break, kept as paragraph",
                     )
                 )

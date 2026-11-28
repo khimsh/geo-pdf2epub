@@ -8,7 +8,7 @@ from typing import Annotated
 import typer
 
 from . import extract, pipeline
-from .models import RawLine, lines_from_json, lines_to_json
+from .models import BOLD_OFF, BOLD_ON, ITALIC_OFF, ITALIC_ON, RawLine, lines_from_json, lines_to_json
 from .report import format_report
 
 app = typer.Typer(no_args_is_help=True, help="Convert Georgian PDFs to clean EPUBs.")
@@ -78,6 +78,10 @@ def convert(
     typer.echo(f"Wrote {output} ({len(result.notes)} notes in {report_path})")
 
 
+# Style markers shown Markdown-style in `lines` output.
+_SHOW_STYLES = str.maketrans({BOLD_ON: "**", BOLD_OFF: "**", ITALIC_ON: "_", ITALIC_OFF: "_"})
+
+
 def format_lines(raw: list[RawLine]) -> str:
     header = f"{'page':>4} {'y0':>6} {'x0':>6} {'x1':>6} {'size':>5} {'BI':2}  text"
     rows = [header]
@@ -85,6 +89,6 @@ def format_lines(raw: list[RawLine]) -> str:
         style = ("B" if line.bold else "-") + ("I" if line.italic else "-")
         rows.append(
             f"{line.page + 1:>4} {line.y0:>6.1f} {line.x0:>6.1f} {line.x1:>6.1f} "
-            f"{line.font_size:>5.1f} {style}  {line.text}"
+            f"{line.font_size:>5.1f} {style}  {line.text.translate(_SHOW_STYLES)}"
         )
     return "\n".join(rows)
