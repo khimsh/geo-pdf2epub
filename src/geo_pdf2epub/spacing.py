@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 from dataclasses import replace
 
+from .messages import note
 from .models import SPACED_OFF, SPACED_ON, STYLE_CHARS, Note, NoteKind, RawLine, plain
 
 _MARKS = f"[{STYLE_CHARS}]*"
@@ -48,8 +49,7 @@ def join_spaced_lines(lines: list[RawLine]) -> tuple[list[RawLine], list[Note]]:
         if words:
             line = replace(line, text=text)
             notes += [
-                Note(page=line.page, kind=NoteKind.OTHER, context=w,
-                     decision="letter-spaced word joined, kept as emphasis")
+                note(line.page, NoteKind.OTHER, "spacing.joined", w)
                 for w in words
             ]
         out.append(line)

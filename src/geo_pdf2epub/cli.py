@@ -6,6 +6,7 @@ import os
 from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 
@@ -15,6 +16,11 @@ from . import extract, pipeline
 from .metadata import Metadata
 from .models import BOLD_OFF, BOLD_ON, ITALIC_OFF, ITALIC_ON, RawLine, lines_from_json, lines_to_json
 from .report import format_report
+
+class ReportLang(StrEnum):
+    KA = "ka"
+    EN = "en"
+
 
 app = typer.Typer(no_args_is_help=True, help="Convert Georgian PDFs to clean EPUBs.")
 
@@ -69,6 +75,10 @@ def convert(
             help="Also save the uncertain decisions as NAME.report.txt next to each EPUB.",
         ),
     ] = False,
+    report_lang: Annotated[
+        ReportLang,
+        typer.Option("--report-lang", help="Language of the report: Georgian or English."),
+    ] = ReportLang.KA,
     jobs: Annotated[
         int,
         typer.Option("--jobs", "-j", help="Books converted at once. Default: one per CPU."),
@@ -174,6 +184,7 @@ def convert(
             output=out,
             meta=meta,
             report=report,
+            report_lang=report_lang.value,
             cover_page=None if no_cover else cover_page - 1,
             images=not no_images,
             title_page=not no_title_page,
@@ -242,6 +253,7 @@ class _Task:
     output: Path
     meta: Metadata
     report: bool
+    report_lang: str
     cover_page: int | None
     images: bool
     title_page: bool
@@ -276,7 +288,7 @@ def _convert_one(task: _Task) -> _Done:
         task.output.write_bytes(result.epub)
         if task.report:
             task.output.with_suffix(".report.txt").write_text(
-                format_report(result.notes), encoding="utf-8"
+                format_report(result.notes, task.report_lang), encoding="utf-8"
             )
     except Exception as exc:  # one broken PDF shouldn't stop a batch
         return _Done(task, error=f"{type(exc).__name__}: {exc}")

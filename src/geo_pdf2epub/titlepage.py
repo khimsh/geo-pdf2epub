@@ -16,6 +16,7 @@ from dataclasses import replace
 
 from .bookmarks import norm
 from .metadata import Metadata, is_credit
+from .messages import note
 from .models import Chapter, Note, NoteKind, Paragraph, ParagraphKind
 
 # The PDF's title page is among the first pages of the book.
@@ -56,12 +57,7 @@ def drop_pdf_title_page(
         kept.pop(0)
     dropped = len(first.paragraphs) - len(kept)
     notes = [
-        Note(
-            page=min(title_pages) if title_pages else start,
-            kind=NoteKind.METADATA,
-            context=f"{dropped} paragraph(s)",
-            decision="PDF title page replaced by a generated one (--no-title-page keeps it)",
-        )
+        note(min(title_pages) if title_pages else start, NoteKind.METADATA, "titlepage.replaced", n=dropped)
     ]
     rest = chapters[1:]
     if kept or not rest:

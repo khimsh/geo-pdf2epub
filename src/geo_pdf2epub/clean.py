@@ -6,6 +6,7 @@ import re
 from collections import Counter, defaultdict
 from statistics import median
 
+from .messages import note
 from .models import Note, NoteKind, RawLine, is_scene_mark, plain
 
 # How many lines from the top/bottom edge of a page can be furniture
@@ -107,22 +108,26 @@ def remove_page_furniture(lines: list[RawLine]) -> tuple[list[RawLine], list[Not
         first = lines[idxs[0]]
         y = median(lines[i].y0 for i in idxs)
         notes.append(
-            Note(
-                page=first.page,
-                kind=NoteKind.HEADER_FOOTER,
-                context=plain(first.text).strip(),
-                decision=f"dropped {side} line from {len(idxs)} pages (y≈{y:.0f})",
+            note(
+                first.page,
+                NoteKind.HEADER_FOOTER,
+                "clean.edge",
+                plain(first.text).strip(),
+                side=side,
+                n=len(idxs),
+                y=y,
             )
         )
     if page_numbers:
         nums = sorted(set(page_numbers))
         sample = ", ".join(plain(lines[i].text).strip() for i in nums[:5])
         notes.append(
-            Note(
-                page=lines[nums[0]].page,
-                kind=NoteKind.HEADER_FOOTER,
-                context=sample + (" …" if len(nums) > 5 else ""),
-                decision=f"dropped {len(nums)} page numbers",
+            note(
+                lines[nums[0]].page,
+                NoteKind.HEADER_FOOTER,
+                "clean.page_numbers",
+                sample + (" …" if len(nums) > 5 else ""),
+                n=len(nums),
             )
         )
 

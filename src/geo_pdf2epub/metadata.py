@@ -15,6 +15,7 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 
 from .clean import body_font_size
+from .messages import note
 from .models import Note, NoteKind, RawLine, plain
 
 # The title page is among the first pages, has large type and little text.
@@ -213,16 +214,22 @@ def resolve(
     tp = find_title_page(lines)
     page = tp.page if tp else 0
 
-    def fill(field: str, value: str | None, source: str, at: int | None = None) -> None:
+    def fill(field: str, value: str | None, source: str, at: int | None = None, **more: object) -> None:
+        """Set `field` if still empty; `source` is a key of messages._source."""
         if getattr(meta, field) or not value:
             return
         setattr(meta, field, value)
+        if at is not None:
+            more["at"] = at + 1
         notes.append(
-            Note(
-                page=page if at is None else at,
-                kind=NoteKind.METADATA,
-                context=value,
-                decision=f"{field} from {source}",
+            note(
+                page if at is None else at,
+                NoteKind.METADATA,
+                "metadata",
+                value,
+                field=field,
+                source=source,
+                **more,
             )
         )
 
@@ -233,11 +240,11 @@ def resolve(
     # Title: title pages set it largest. (If one sets the author larger,
     # pass the title; the author then follows from the file name.)
     if tp and tp.headings:
-        fill("title", tp.headings[0], "title page")
+        fill("title", tp.headings[0], "title_page")
     if pair:
-        fill("title", pair[1], "file name")
+        fill("title", pair[1], "file_name")
     elif stem:
-        fill("title", stem, "file name")
+        fill("title", stem, "file_name")
 
     # Author: the file-name part that isn't the title.
     if pair and meta.title:
@@ -245,23 +252,19 @@ def resolve(
         if len(others) == 1:
             other = others[0]
             confirmed = tp is not None and tp.mentions(other)
-            fill(
-                "author",
-                other,
-                "file name, next to the title" + (" (also on the title page)" if confirmed else ""),
-            )
+            fill("author", other, "next_to_title", confirmed=confirmed)
     if tp and len(tp.headings) > 1:
         rest = [h for h in tp.headings if _norm(h) != _norm(meta.title or "")]
-        fill("author", rest[0] if rest else None, "title page")
+        fill("author", rest[0] if rest else None, "title_page")
     if pair:
-        fill("author", pair[0], "file name")
+        fill("author", pair[0], "file_name")
 
     for role, credit in find_credits(lines).items():
-        fill(role, credit.name, f"page {credit.page + 1} ('{credit.line}')", at=credit.page)
+        fill(role, credit.name, "line", at=credit.page, line=credit.line)
     # An email address isn't a name to print in a book, and is personal.
     if pdf_author and "@" not in pdf_author and _norm(pdf_author) != _norm(meta.author or ""):
-        fill("digitizer", pdf_author.strip(), "the PDF's Author field (check: usually who made the file)")
+        fill("digitizer", pdf_author.strip(), "pdf_author")
 
     if found := find_isbn(lines):
-        fill("isbn", found[0], f"page {found[1] + 1}", at=found[1])
+        fill("isbn", found[0], "isbn", at=found[1])
     return meta, notes

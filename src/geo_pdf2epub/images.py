@@ -20,6 +20,7 @@ from collections import defaultdict
 from dataclasses import replace
 from statistics import median
 
+from .messages import note
 from .models import Note, NoteKind, PageImage, Paragraph, ParagraphKind, RawLine
 
 # Pictures smaller than this (points, either side) are ornaments or lettering.
@@ -51,26 +52,21 @@ def select(images: list[PageImage], lines: list[RawLine]) -> tuple[list[PageImag
         elif len(pages[img.key]) >= MAX_REPEATS:
             if img.key not in repeated:
                 repeated.add(img.key)
-                notes.append(_note(img, f"picture on {len(pages[img.key])} pages: page decoration, left out"))
+                notes.append(_note(img, "image.repeated", n=len(pages[img.key])))
         elif sum(_inside(ln, img) for ln in by_page[img.page]) >= BACKGROUND_LINES:
-            notes.append(_note(img, "text printed over the picture: page background, left out"))
+            notes.append(_note(img, "image.background"))
         else:
             kept.append(img)
     for page, count in sorted(small.items()):
         notes.append(
-            Note(
-                page=page,
-                kind=NoteKind.IMAGE,
-                context=f"{count} picture(s)",
-                decision=f"smaller than {MIN_SIZE:.0f}pt: ornaments or lettering, left out",
-            )
+            note(page, NoteKind.IMAGE, "image.small", count=count, size=f"{MIN_SIZE:.0f}")
         )
     return kept, notes
 
 
-def _note(img: PageImage, decision: str) -> Note:
+def _note(img: PageImage, key: str, **params: int) -> Note:
     size = f"{img.width:.0f}×{img.height:.0f}pt"
-    return Note(page=img.page, kind=NoteKind.IMAGE, context=f"{img.name} {size}", decision=decision)
+    return note(img.page, NoteKind.IMAGE, key, f"{img.name} {size}", **params)
 
 
 def _inside(line: RawLine, img: PageImage) -> bool:

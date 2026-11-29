@@ -186,7 +186,10 @@ class Note:
     page: int
     kind: NoteKind
     context: str  # the text the decision was about
-    decision: str  # what we chose and why
+    decision: str  # what we chose and why, in English
+    # Message key and values, for the report in other languages (messages.py).
+    key: str = ""
+    params: tuple[tuple[str, object], ...] = ()
 
 
 # --- JSON (for --dump-lines and test fixtures) -----------------------------

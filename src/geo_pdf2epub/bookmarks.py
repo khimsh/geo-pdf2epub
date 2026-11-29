@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 
+from .messages import note
 from .models import Bookmark, Note, NoteKind, RawLine, is_scene_mark, plain
 
 # A level needs this many bookmarks to be the chapter level.
@@ -41,20 +42,16 @@ def chapter_bookmarks(
     chosen = [b for b in rest if b.level == level]
     notes: list[Note] = []
     if bookmarks:
-        parts = [f"{len(chosen)} used as chapters"]
-        for count, what in (
-            (len(scene), "scene breaks (\"* * *\")"),
-            (len(named) - len(rest), "the book's title"),
-            (len(rest) - len(chosen), "other levels"),
-        ):
-            if count:
-                parts.append(f"{count} ignored: {what}")
         notes.append(
-            Note(
-                page=bookmarks[0].page,
-                kind=NoteKind.HEADING,
-                context=f"{len(bookmarks)} bookmarks",
-                decision="bookmarks: " + "; ".join(parts),
+            note(
+                bookmarks[0].page,
+                NoteKind.HEADING,
+                "bookmarks",
+                total=len(bookmarks),
+                used=len(chosen),
+                scene=len(scene),
+                title=len(named) - len(rest),
+                other=len(rest) - len(chosen),
             )
         )
     return chosen, notes
@@ -87,12 +84,7 @@ def find_title_lines(
                 break
         if hit is None:
             notes.append(
-                Note(
-                    page=mark.page,
-                    kind=NoteKind.HEADING,
-                    context=mark.title,
-                    decision="bookmarked chapter title not found on its page: ignored",
-                )
+                note(mark.page, NoteKind.HEADING, "bookmark.not_found", mark.title)
             )
             continue
         found.add(hit)

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from statistics import median
 
 from .hyphens import HYPHENS, Dehyphenator
+from .messages import note
 from .models import (
     Note,
     NoteKind,
@@ -260,12 +261,7 @@ def build_paragraphs(
             sources.add(source)
         first = plain(lines[run[0]].text).strip()
         notes.append(
-            Note(
-                page=lines[run[0]].page,
-                kind=NoteKind.VERSE,
-                context=first[:40],
-                decision=f"poem: {len(run)} lines kept as verse",
-            )
+            note(lines[run[0]].page, NoteKind.VERSE, "verse.poem", first[:40], n=len(run))
         )
 
     def scene_break(line: RawLine) -> None:
@@ -376,12 +372,7 @@ def build_paragraphs(
                 and not _DIALOGUE.match(bare)
             ):
                 notes.append(
-                    Note(
-                        page=line.page,
-                        kind=NoteKind.OTHER,
-                        context=bare[:40],
-                        decision="unindented paragraph at page top: possible scene break, kept as paragraph",
-                    )
+                    note(line.page, NoteKind.OTHER, "para.unindented_top", bare[:40])
                 )
             paras.append(
                 Paragraph(
@@ -389,9 +380,9 @@ def build_paragraphs(
                 )
             )
         else:
-            paras[-1].text, note = dehyphenator.join(paras[-1].text, text, line.page)
-            if note:
-                notes.append(note)
+            paras[-1].text, hyphen_note = dehyphenator.join(paras[-1].text, text, line.page)
+            if hyphen_note:
+                notes.append(hyphen_note)
         prev = line
     paras.extend(quote_paragraphs(quote, dehyphenator, layout.right))
 
@@ -399,13 +390,7 @@ def build_paragraphs(
         paras.pop()
     if not layout.justified and not uses_indent and layout.paragraph_gap is None and paras:
         notes.append(
-            Note(
-                page=paras[0].page,
-                kind=NoteKind.OTHER,
-                context="ragged-right text, no indents",
-                decision="paragraph breaks read from line ends; a paragraph whose last line "
-                "is nearly full runs into the next one: check long paragraphs",
-            )
+            note(paras[0].page, NoteKind.OTHER, "para.ragged")
         )
     if summary := dehyphenator.summary():
         notes.append(summary)

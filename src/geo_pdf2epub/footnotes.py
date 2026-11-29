@@ -8,6 +8,7 @@ from dataclasses import replace
 
 from .clean import body_font_size
 from .hyphens import Dehyphenator
+from .messages import note
 from .models import STYLE_CHARS, Footnote, Note, NoteKind, RawLine, footnote_ref, plain
 
 # Footnote text is at least this much smaller than the body text (points).
@@ -104,11 +105,12 @@ def extract_footnotes(
                 text, _ = dehyphenator.join(text, lines[i].text.strip(), page)
             footnotes[n] = replace(footnotes[n], text=text)
             notes.append(
-                Note(
-                    page=page,
-                    kind=NoteKind.FOOTNOTE,
-                    context=plain(lines[block[0]].text).strip()[:40],
-                    decision=f"footnote {footnotes[n].label} continues from the previous page: joined",
+                note(
+                    page,
+                    NoteKind.FOOTNOTE,
+                    "footnote.continued",
+                    plain(lines[block[0]].text).strip()[:40],
+                    label=footnotes[n].label,
                 )
             )
             drop.update(block[:lead])
@@ -146,11 +148,12 @@ def extract_footnotes(
     if footnotes:
         labels = ", ".join(fn.label for fn in footnotes[:5])
         notes.append(
-            Note(
-                page=footnotes[0].page,
-                kind=NoteKind.FOOTNOTE,
-                context=labels + (" …" if len(footnotes) > 5 else ""),
-                decision=f"linked {len(footnotes)} footnotes to their markers",
+            note(
+                footnotes[0].page,
+                NoteKind.FOOTNOTE,
+                "footnote.linked",
+                labels + (" …" if len(footnotes) > 5 else ""),
+                n=len(footnotes),
             )
         )
     kept = [line for i, line in enumerate(out) if i not in drop]

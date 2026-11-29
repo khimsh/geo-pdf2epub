@@ -61,11 +61,44 @@ def test_report_format() -> None:
         Note(page=4, kind=NoteKind.HYPHEN, context="ნელ-|ნელა", decision="kept"),
         Note(page=0, kind=NoteKind.HEADING, context="თავი I", decision="heading"),
     ]
-    assert format_report(notes).splitlines() == [
+    assert format_report(notes, "en").splitlines() == [
         "p.1    heading  'თავი I' -> heading",
         "p.5    hyphen   'ნელ-|ნელა' -> kept",
     ]
-    assert format_report([]) == "No uncertain decisions.\n"
+    assert format_report([], "en") == "No uncertain decisions.\n"
+
+
+def test_report_in_georgian() -> None:
+    from geo_pdf2epub.messages import MESSAGES, note
+
+    notes = [
+        note(24, NoteKind.HYPHEN, "hyphen.kept_counts", "ერთ-|ერთი",
+             hyphenated="ერთ-ერთი", n_hyphenated=14, joined="ერთერთი", n_joined=0),
+        note(1, NoteKind.METADATA, "metadata", "გიორგი ხარაიშვილი", field="translator",
+             source="line", at=2, line="თარგმნა გიორგი ხარაიშვილმა"),
+        note(1, NoteKind.IMAGE, "image.small", count=13, size="40"),
+    ]
+    assert format_report(notes).splitlines() == [
+        "გვ. 2    სურათი      '13 სურათი' → 40pt-ზე პატარაა: მორთულობა ან ასოები, გამოტოვებულია",
+        "გვ. 2    მონაცემები  'გიორგი ხარაიშვილი' → მთარგმნელი აღებულია: გვ. 2 („თარგმნა გიორგი ხარაიშვილმა“)",
+        "გვ. 25   გადატანა    'ერთ-|ერთი' → დეფისი დარჩა: 'ერთ-ერთი' ×14, 'ერთერთი' ×0",
+    ]
+    # The English text is kept on the note, for tests and the sample check.
+    assert notes[0].decision == "kept: 'ერთ-ერთი' ×14 vs 'ერთერთი' ×0"
+    assert notes[2].context == "13 picture(s)"
+    assert format_report([]) == "გადასამოწმებელი გადაწყვეტილებები არ არის.\n"
+    # Every message has both languages.
+    assert all(set(langs) == {"en", "ka"} for langs in MESSAGES.values())
+
+
+def test_cli_report_language(sample_pdf: bytes, tmp_path: Path) -> None:
+    pdf = tmp_path / "book.pdf"
+    pdf.write_bytes(sample_pdf)
+    CliRunner().invoke(app, ["convert", str(pdf), "--report"])
+    assert (tmp_path / "book.report.txt").read_text().startswith("გვ. ")
+    result = CliRunner().invoke(app, ["convert", str(pdf), "--report", "--report-lang", "en"])
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "book.report.txt").read_text().startswith("p.")
 
 
 def test_cli_convert(sample_pdf: bytes, tmp_path: Path) -> None:

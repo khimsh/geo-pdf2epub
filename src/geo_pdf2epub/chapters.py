@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Collection
 
 from .bookmarks import norm
+from .messages import note
 from .models import (
     Chapter,
     Footnote,
@@ -58,12 +59,7 @@ def split_chapters(
         by_text = is_chapter_text(p.text) or norm(p.text) in marked
         if by_size and not by_text:
             notes.append(
-                Note(
-                    page=p.page,
-                    kind=NoteKind.HEADING,
-                    context=plain(p.text),
-                    decision=f"chapter: same size as other chapter headings ({level}pt)",
-                )
+                note(p.page, NoteKind.HEADING, "chapter.by_size", plain(p.text), size=level)
             )
         return by_size or by_text
 
@@ -85,12 +81,11 @@ def split_chapters(
             continue  # nothing to separate yet
         if p.kind == ParagraphKind.HEADING:
             notes.append(
-                Note(
-                    page=p.page,
-                    kind=NoteKind.HEADING,
-                    context=plain(p.text),
-                    decision="heading kept inside "
-                    + ("the opening section" if not chapters else "its chapter"),
+                note(
+                    p.page,
+                    NoteKind.HEADING,
+                    "heading.in_chapter" if chapters else "heading.in_opening",
+                    plain(p.text),
                 )
             )
         current.append(p)
@@ -98,12 +93,7 @@ def split_chapters(
     if not chapters:
         if paragraphs:
             notes.append(
-                Note(
-                    page=paragraphs[0].page,
-                    kind=NoteKind.HEADING,
-                    context=default_title,
-                    decision="no chapter headings found: the book is one chapter",
-                )
+                note(paragraphs[0].page, NoteKind.HEADING, "chapters.none", default_title)
             )
         chapters = [Chapter(title=default_title, paragraphs=front)]
     elif front:

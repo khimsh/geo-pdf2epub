@@ -13,6 +13,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
+from .messages import note
 from .models import STYLE_CHARS, Note, NoteKind, plain
 
 LETTER = "ა-ჺ"  # Mkhedruli
@@ -101,26 +102,25 @@ class Dehyphenator:
         if keep is None:
             self.unseen.append((page, f"{x}-{y}"))
             keep = False
-        note = (
-            Note(page=page, kind=NoteKind.HYPHEN, context=f"{x}-|{y}", decision=why)
-            if why
-            else None
-        )
-        return text[:-1], "-" if keep else "", nxt, note
+        found = note(page, NoteKind.HYPHEN, why[0], f"{x}-|{y}", **why[1]) if why else None
+        return text[:-1], "-" if keep else "", nxt, found
 
-    def _decide(self, x: str, y: str) -> tuple[bool | None, str | None]:
-        """(keep hyphen?, note text). keep=None means no evidence either way."""
+    def _decide(self, x: str, y: str) -> tuple[bool | None, tuple[str, dict[str, object]] | None]:
+        """(keep hyphen?, note message key and values). keep=None: no evidence."""
         hyph, joined = self.counts[f"{x}-{y}"], self.counts[x + y]
         if hyph > joined:
-            return True, f"kept: '{x}-{y}' ×{hyph} vs '{x + y}' ×{joined}"
+            return True, (
+                "hyphen.kept_counts",
+                {"hyphenated": f"{x}-{y}", "n_hyphenated": hyph, "joined": x + y, "n_joined": joined},
+            )
         if joined:
             return False, None  # clear evidence, nothing to report
         if len(x) >= MIN_REDUP and y.startswith(x):
-            return True, "kept: reduplication"
+            return True, ("hyphen.kept_redup", {})
         seconds = self.compounds.get(x, set())
         if seconds and (self.counts[y] or any(s[:4] == y[:4] for s in seconds)):
             example = sorted(seconds)[0]
-            return True, f"kept: '{x}-' starts compounds elsewhere ('{x}-{example}')"
+            return True, ("hyphen.kept_compound", {"first": x, "example": f"{x}-{example}"})
         return None, None
 
     def summary(self) -> Note | None:
@@ -128,9 +128,10 @@ class Dehyphenator:
         if not self.unseen:
             return None
         examples = ", ".join(w for _, w in self.unseen[:5])
-        return Note(
-            page=self.unseen[0][0],
-            kind=NoteKind.HYPHEN,
-            context=examples + (" …" if len(self.unseen) > 5 else ""),
-            decision=f"joined {len(self.unseen)} splits not seen elsewhere in the book",
+        return note(
+            self.unseen[0][0],
+            NoteKind.HYPHEN,
+            "hyphen.unseen",
+            examples + (" …" if len(self.unseen) > 5 else ""),
+            n=len(self.unseen),
         )
