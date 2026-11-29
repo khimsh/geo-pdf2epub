@@ -1,4 +1,4 @@
-"""Book metadata: title, author, translator, digitizer and ISBN.
+"""Book metadata: title, author, translator, illustrator, digitizer and ISBN.
 
 Sources, strongest first: what the user passed, the book's title page, the
 file name ("Author - Title.pdf"), and, for the digitizer only, the PDF's
@@ -25,10 +25,30 @@ HEADING_SIZE = 1.5
 
 # "როჯერ ზელაზნი - სინათლის მეუფე" (hyphen or dash with spaces around it).
 _FILENAME_SPLIT = re.compile(r"\s+[-–—]\s+")
-# "თარგმნა გიორგი ხარაიშვილმა", "ფრანგულიდან თარგმნა მერაბ ფიფიამ".
-_TRANSLATOR = re.compile(r"თარგმნა\s+(.+?)\s*$")
-# "ციფრულ ფაილზე იმუშავა ნინი არაბულმა", "ციფრული ფაილი მოამზადა ე. ჩიტაშვილმა".
-_DIGITIZER = re.compile(r"ციფრ\w*.*?(?:იმუშავა|მოამზადა|დაამზადა|შექმნა)\s+(.+?)\s*$")
+# Credit lines on the first pages. A name is one to four words ending the
+# line. Credits come in two forms: a verb with the name in the ergative case
+# ("თარგმნა გიორგი ხარაიშვილმა"), or a label, colon and the name as is
+# ("მთარგმნელი: ელგუჯა მაღრაძე").
+CREDITS_WITHIN = 3  # pages
+_NAME = r"((?:\S+\s+){0,3}\S+?)\s*$"
+# role -> [(pattern, name is ergative)]
+_CREDITS: dict[str, list[tuple[re.Pattern[str], bool]]] = {
+    "translator": [
+        # "თარგმნა …მა", "ფრანგულიდან თარგმნა მერაბ ფიფიამ"
+        (re.compile(r"^(?:\S+\s+)?თარგმნა\s+" + _NAME), True),
+        # "მთარგმნელი: …", "თარგმანი: …"
+        (re.compile(r"^(?:მთარგმნელი|თარგმანი|თარგმნა)\s*:\s*" + _NAME), False),
+    ],
+    "illustrator": [
+        (re.compile(r"^(?:\S+\s+)?დაასურათა\s+" + _NAME), True),
+        (re.compile(r"^(?:ილუსტრატორი|ილუსტრაციები|მხატვარი)\s*:\s*" + _NAME), False),
+    ],
+    "digitizer": [
+        # "ციფრულ ფაილზე იმუშავა ნინი არაბულმა", "ციფრული ფაილი მოამზადა ე. ჩიტაშვილმა"
+        (re.compile(r"^ციფრ\w*.*?(?:იმუშავა|მოამზადა|დაამზადა|შექმნა)\s+" + _NAME), True),
+        (re.compile(r"^ციფრ\w*(?:\s+\w+)?\s*:\s*" + _NAME), False),
+    ],
+}
 # "ISBN 978-9941-0-0000-0", "ISBN-13: 9789941000000".
 _ISBN = re.compile(r"ISBN(?:-1[03])?:?\s*((?:97[89][\s-]?)?(?:\d[\s-]?){9}[\dXx])")
 
@@ -38,6 +58,7 @@ class Metadata:
     title: str | None = None
     author: str | None = None
     translator: str | None = None
+    illustrator: str | None = None
     digitizer: str | None = None  # who made the digital file
     publisher: str | None = None
     date: str | None = None  # "2024" or "2024-03-30"
@@ -95,8 +116,6 @@ class TitlePage:
     page: int
     headings: list[str]  # large-type lines, largest size first (wrapped lines joined)
     texts: list[str]  # every line on the page, plain
-    translator: str | None  # as printed, in the ergative case
-    digitizer: str | None  # as printed, in the ergative case
 
     def mentions(self, name: str) -> bool:
         target = _norm(name)
@@ -122,19 +141,39 @@ def find_title_page(lines: list[RawLine]) -> TitlePage | None:
                 by_size[round(ln.font_size, 1)].append(plain(ln.text).strip())
         if not by_size:
             continue
-        texts = [plain(ln.text).strip() for ln in page_lines]
-
-        def credit(pattern: re.Pattern[str]) -> str | None:
-            return next((m.group(1) for t in texts if (m := pattern.search(t))), None)
-
         return TitlePage(
             page=page,
             headings=[" ".join(by_size[size]) for size in sorted(by_size, reverse=True)],
-            texts=texts,
-            translator=credit(_TRANSLATOR),
-            digitizer=credit(_DIGITIZER),
+            texts=[plain(ln.text).strip() for ln in page_lines],
         )
     return None
+
+
+@dataclass(frozen=True, slots=True)
+class Credit:
+    name: str  # in the nominative case
+    line: str  # as printed
+    page: int
+
+
+def find_credits(lines: list[RawLine]) -> dict[str, Credit]:
+    """Translator, illustrator and digitizer from credit lines on the first pages.
+
+    Searched whether or not a title page was found: a title set as a
+    picture (WordArt) leaves only the credits as text.
+    """
+    pages = sorted({ln.page for ln in lines if plain(ln.text).strip()})[:CREDITS_WITHIN]
+    found: dict[str, Credit] = {}
+    for line in lines:
+        if line.page not in pages:
+            continue
+        text = " ".join(plain(line.text).split())
+        for role, patterns in _CREDITS.items():
+            for pattern, ergative in patterns:
+                if role not in found and (m := pattern.search(text)):
+                    name = nominative(m.group(1)) if ergative else m.group(1)
+                    found[role] = Credit(name=name, line=text, page=line.page)
+    return found
 
 
 def find_isbn(lines: list[RawLine]) -> tuple[str, int] | None:
@@ -158,8 +197,9 @@ def resolve(
     Author: with the title known, the other name in "Author - Title" (or
     "Title - Author") is the author, and the title page usually confirms
     it; else the title page's second-largest line, else the file name.
-    Translator and digitizer: their credit lines on the title page; the
-    digitizer else from the PDF's Author field. ISBN: printed in the book.
+    Translator, illustrator and digitizer: their credit lines on the first
+    pages; the digitizer else from the PDF's Author field. ISBN: printed in
+    the book.
     Each filled-in value gets a Note saying where it came from.
     """
     meta = replace(given)
@@ -210,10 +250,8 @@ def resolve(
     if pair:
         fill("author", pair[0], "file name")
 
-    if tp and tp.translator:
-        fill("translator", nominative(tp.translator), f"title page ('თარგმნა {tp.translator}')")
-    if tp and tp.digitizer:
-        fill("digitizer", nominative(tp.digitizer), f"title page ('{tp.digitizer}')")
+    for role, credit in find_credits(lines).items():
+        fill(role, credit.name, f"page {credit.page + 1} ('{credit.line}')", at=credit.page)
     if pdf_author and _norm(pdf_author) != _norm(meta.author or ""):
         fill("digitizer", pdf_author.strip(), "the PDF's Author field (check: usually who made the file)")
 

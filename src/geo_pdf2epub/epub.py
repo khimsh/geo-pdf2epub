@@ -102,9 +102,11 @@ def build_epub(
     if meta.author:
         book.add_author(meta.author, role="aut", uid="author")
     # EPUB 3 contributors, each with a MARC relator role refining it:
-    # trl = translator, trc = transcriber (who made the digital file).
+    # trl = translator, ill = illustrator, trc = transcriber (who made the
+    # digital file).
     for uid, name, role in (
         ("translator", meta.translator, "trl"),
+        ("illustrator", meta.illustrator, "ill"),
         ("digitizer", meta.digitizer, "trc"),
     ):
         if name:

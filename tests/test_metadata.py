@@ -5,6 +5,7 @@ import zipfile
 
 from geo_pdf2epub.metadata import (
     Metadata,
+    find_credits,
     find_isbn,
     find_title_page,
     nominative,
@@ -69,7 +70,35 @@ def test_title_page_headings_and_credits() -> None:
     assert tp is not None
     assert tp.page == 1
     assert tp.headings == ["სიკვდილი კრედიტით", "ლუი-ფერდინანდ სელინი"]
-    assert (tp.translator, tp.digitizer) == ("მერაბ ფიფიამ", "ნინი არაბულმა")
+
+
+def names(lines: list[RawLine]) -> dict[str, str]:
+    return {role: c.name for role, c in find_credits(lines).items()}
+
+
+def test_credits_with_a_verb_are_in_the_ergative_case() -> None:
+    assert names(celine_title_page()) == {"translator": "მერაბ ფიფია", "digitizer": "ნინი არაბული"}
+
+
+def test_credits_with_a_label_and_no_readable_title_page() -> None:
+    # Alice: the title is WordArt (pictures), only the credits are text.
+    lines = [
+        line(1, 457, "მთარგმნელი : ელგუჯა მაღრაძე"),
+        line(1, 473, "ილუსტრატორი: ჯონ ტენიელი"),
+        *body_page(2),
+    ]
+    assert find_title_page(lines) is None
+    assert names(lines) == {"translator": "ელგუჯა მაღრაძე", "illustrator": "ჯონ ტენიელი"}
+    meta, notes = resolve(lines, Metadata(), "ლუის კეროლი - ალისა საოცრებათა ქვეყანაში")
+    assert (meta.translator, meta.illustrator) == ("ელგუჯა მაღრაძე", "ჯონ ტენიელი")
+    assert decisions(notes)["illustrator"] == "page 2 ('ილუსტრატორი: ჯონ ტენიელი')"
+
+
+def test_credit_words_in_running_text_are_not_credits() -> None:
+    lines = [line(0, 30, "მან თარგმნა ეს წიგნი და შემდეგ ბევრი სხვაც გამოსცა ქართულად."), *body_page(0)]
+    assert names(lines) == {}
+    late = [*body_page(0), *body_page(1), *body_page(2), line(3, 30, "მთარგმნელი: ვინმე")]
+    assert names(late) == {}  # only the first pages hold credits
 
 
 def test_chapter_start_page_is_not_a_title_page() -> None:
@@ -154,7 +183,7 @@ def test_identifier_is_isbn_or_stable_uuid() -> None:
 
 def test_epub_metadata() -> None:
     lines = [*celine_title_page(), *body_page(2), line(3, 500, "ISBN 978-0-306-40615-7")]
-    meta = Metadata(publisher="მკითხველთა ლიგა", date="2025")
+    meta = Metadata(publisher="მკითხველთა ლიგა", date="2025", illustrator="ჯონ ტენიელი")
     result = convert_lines(lines, meta=meta, filename="ლუი-ფერდინანდ სელინი - სიკვდილი კრედიტით")
     with zipfile.ZipFile(io.BytesIO(result.epub)) as z:
         opf = z.read("EPUB/content.opf").decode()
@@ -165,5 +194,7 @@ def test_epub_metadata() -> None:
     assert '<meta refines="#translator" property="role" scheme="marc:relators">trl</meta>' in opf
     assert '<dc:contributor id="digitizer">ნინი არაბული</dc:contributor>' in opf
     assert '<meta refines="#digitizer" property="role" scheme="marc:relators">trc</meta>' in opf
+    assert '<dc:contributor id="illustrator">ჯონ ტენიელი</dc:contributor>' in opf
+    assert '<meta refines="#illustrator" property="role" scheme="marc:relators">ill</meta>' in opf
     assert "<dc:publisher>მკითხველთა ლიგა</dc:publisher>" in opf
     assert "<dc:date>2025</dc:date>" in opf

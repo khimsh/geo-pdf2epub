@@ -68,7 +68,14 @@ def convert(
     translator: Annotated[
         str | None,
         typer.Option(
-            help="Default: from 'თარგმნა …' on the title page.",
+            help="Default: from 'თარგმნა …' or 'მთარგმნელი: …' on the first pages.",
+            rich_help_panel="Metadata",
+        ),
+    ] = None,
+    illustrator: Annotated[
+        str | None,
+        typer.Option(
+            help="Default: from 'ილუსტრატორი: …' or 'დაასურათა …' on the first pages.",
             rich_help_panel="Metadata",
         ),
     ] = None,
@@ -76,7 +83,7 @@ def convert(
         str | None,
         typer.Option(
             help="Who made the digital file. Default: from 'ციფრულ ფაილზე იმუშავა …' "
-            "on the title page, else the PDF's Author field.",
+            "on the first pages, else the PDF's Author field.",
             rich_help_panel="Metadata",
         ),
     ] = None,
@@ -112,6 +119,7 @@ def convert(
         title=title,
         author=author,
         translator=translator,
+        illustrator=illustrator,
         digitizer=digitizer,
         publisher=publisher,
         date=date,

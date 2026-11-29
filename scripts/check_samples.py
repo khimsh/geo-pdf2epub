@@ -102,6 +102,7 @@ def stats(result: Result, epubcheck: str | None) -> dict[str, Any]:
                 "title": meta.title,
                 "author": meta.author,
                 "translator": meta.translator,
+                "illustrator": meta.illustrator,
                 "digitizer": meta.digitizer,
                 "isbn": meta.isbn,
                 "identifier": meta.identifier(),
