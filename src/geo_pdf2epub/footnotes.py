@@ -13,6 +13,11 @@ from .models import STYLE_CHARS, Footnote, Note, NoteKind, RawLine, footnote_ref
 # Footnote text is at least this much smaller than the body text (points).
 SMALLER_BY = 0.5
 
+# A footnote's continuation on the next page has its type size and left
+# margin, within these (points).
+SAME_SIZE = 0.3
+SAME_MARGIN = 3.0
+
 # "9 სიმიტარი – ..." at the start of a footnote line.
 _START = re.compile(r"\s*(\d{1,3})\s+(.*)", re.DOTALL)
 
@@ -32,6 +37,14 @@ def _marker(label: str) -> re.Pattern[str]:
     )
 
 
+def _continues(line: RawLine, previous: RawLine) -> bool:
+    """`line` looks like the next line of the footnote ending with `previous`."""
+    return (
+        abs(line.font_size - previous.font_size) <= SAME_SIZE
+        and abs(line.x0 - previous.x0) <= SAME_MARGIN
+    )
+
+
 def extract_footnotes(
     lines: list[RawLine],
 ) -> tuple[list[RawLine], list[Footnote], list[Note]]:
@@ -42,6 +55,11 @@ def extract_footnotes(
     a number that also appears as a marker glued to a word in that page's
     body text, which is what tells it apart from small text that isn't a
     footnote (epigraphs, poems). The marker is replaced by `footnote_ref`.
+
+    A footnote too long for its page goes on at the bottom of the next one,
+    above that page's own footnotes and without a number. Such unnumbered
+    lines join the previous page's last footnote when they have its type
+    size and left margin.
     """
     if not lines:
         return [], [], []
@@ -56,9 +74,13 @@ def extract_footnotes(
     drop: set[int] = set()
     footnotes: list[Footnote] = []
     notes: list[Note] = []
+    # The last footnote of the previous page and its last line, if that
+    # page ended with footnotes: where an unnumbered continuation belongs.
+    last: tuple[int, RawLine] | None = None
 
-    for page, idxs in pages.items():
+    for page, idxs in sorted(pages.items()):
         idxs = sorted(idxs, key=lambda i: lines[i].y0)
+        open_fn, last = last, None
         k = len(idxs)
         while k > 0 and lines[idxs[k - 1]].font_size < body_size - SMALLER_BY:
             k -= 1
@@ -66,12 +88,41 @@ def extract_footnotes(
         if not block or not body:
             continue
 
+        def numbered(i: int) -> bool:
+            m = _START.match(plain(lines[i].text))
+            return m is not None and any(_marker(m.group(1)).search(out[b].text) for b in body)
+
+        # Unnumbered lines before the page's own footnotes: the previous
+        # page's last footnote, continued.
+        lead = 0
+        while lead < len(block) and not numbered(block[lead]):
+            lead += 1
+        if lead and open_fn and _continues(lines[block[0]], open_fn[1]):
+            n, _ = open_fn
+            text = footnotes[n].text
+            for i in block[:lead]:
+                text, _ = dehyphenator.join(text, lines[i].text.strip(), page)
+            footnotes[n] = replace(footnotes[n], text=text)
+            notes.append(
+                Note(
+                    page=page,
+                    kind=NoteKind.FOOTNOTE,
+                    context=plain(lines[block[0]].text).strip()[:40],
+                    decision=f"footnote {footnotes[n].label} continues from the previous page: joined",
+                )
+            )
+            drop.update(block[:lead])
+            last = (n, lines[block[lead - 1]])
+            block = block[lead:]
+            if not block:
+                continue
+
         # Split the block into footnotes at lines starting with a label that
         # is also a marker in the body text.
         groups: list[tuple[str, list[str]]] = []
         for i in block:
             m = _START.match(plain(lines[i].text))
-            if m and any(_marker(m.group(1)).search(out[b].text) for b in body):
+            if m and numbered(i):
                 groups.append((m.group(1), [_without_label(lines[i].text, m.group(1))]))
             elif groups:
                 groups[-1][1].append(lines[i].text.strip())
@@ -90,6 +141,7 @@ def extract_footnotes(
                     out[b], text=pattern.sub(footnote_ref(fn.id), out[b].text, count=1)
                 )
             drop.update(block)
+            last = (len(footnotes) - 1, lines[block[-1]])
 
     if footnotes:
         labels = ", ".join(fn.label for fn in footnotes[:5])

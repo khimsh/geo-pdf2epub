@@ -108,3 +108,68 @@ def test_marker_at_end_of_italic_line() -> None:
     kept, fns, _ = extract_footnotes(lines)
     assert [f.label for f in fns] == ["1"]
     assert kept[-1].text == f"მძიმე ბერეტი და ფეხსაცმელი.{footnote_ref(1)}"
+
+
+# --- footnotes continued on the next page -----------------------------------
+
+
+def small(page: int, y: float, text: str, x0: float = 28) -> RawLine:
+    return RawLine(page=page, text=text, x0=x0, y0=y, x1=390, y1=y + 10.2,
+                   font_size=10.2, font="f")
+
+
+def test_footnote_continued_on_the_next_page_is_joined() -> None:
+    lines = [
+        *body(0, "ნორმანები11 მოვიდნენ."),
+        small(0, 505, "11 სკანდინავიური მოდგმის ტომი, X საუკუნეში დასახ-"),
+        small(0, 520, "ლდნენ საფრანგეთის ჩრდილოეთში და"),
+        *body(1, "ედუინი12 და მორკარი."),
+        small(1, 490, "ნორმანდიის სამთავრო შექმნეს."),  # rest of 11
+        small(1, 505, "12 ნორმანთა დროინდელი ისტორიული პირი."),
+    ]
+    kept, fns, notes = extract_footnotes(lines)
+    assert [(f.label, f.text) for f in fns] == [
+        ("11", "სკანდინავიური მოდგმის ტომი, X საუკუნეში დასახლდნენ საფრანგეთის "
+               "ჩრდილოეთში და ნორმანდიის სამთავრო შექმნეს."),
+        ("12", "ნორმანთა დროინდელი ისტორიული პირი."),
+    ]
+    assert all(ln.font_size == 12.0 for ln in kept)  # nothing small left in the text
+    assert "footnote 11 continues from the previous page" in notes[0].decision
+
+
+def test_continuation_on_a_page_without_own_footnotes() -> None:
+    lines = [
+        *body(0, "სიმიტარი9 ეკიდა."),
+        small(0, 520, "9 სიმიტარი – მოხრილი"),
+        *body(1),
+        small(1, 520, "ხმალი."),
+    ]
+    kept, fns, _ = extract_footnotes(lines)
+    assert [f.text for f in fns] == ["სიმიტარი – მოხრილი ხმალი."]
+    assert len(kept) == 13
+
+
+def test_small_text_after_a_footnote_page_needs_the_same_margin() -> None:
+    # A centered epigraph at the bottom of the next page isn't a continuation.
+    lines = [
+        *body(0, "სიმიტარი9 ეკიდა."),
+        small(0, 520, "9 სიმიტარი – მოხრილი ხმალი."),
+        *body(1),
+        small(1, 520, "„ვინც დათრგუნა თავისი სურვილები“", x0=120),
+    ]
+    kept, fns, _ = extract_footnotes(lines)
+    assert [f.text for f in fns] == ["სიმიტარი – მოხრილი ხმალი."]
+    assert kept[-1].text == "„ვინც დათრგუნა თავისი სურვილები“"
+
+
+def test_small_text_two_pages_later_is_not_a_continuation() -> None:
+    lines = [
+        *body(0, "სიმიტარი9 ეკიდა."),
+        small(0, 520, "9 სიმიტარი – მოხრილი"),
+        *body(1),
+        *body(2),
+        small(2, 520, "ხმალი."),
+    ]
+    kept, fns, _ = extract_footnotes(lines)
+    assert [f.text for f in fns] == ["სიმიტარი – მოხრილი"]
+    assert kept[-1].text == "ხმალი."
