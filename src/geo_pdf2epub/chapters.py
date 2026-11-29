@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Collection
 
+from .bookmarks import norm
 from .models import (
     Chapter,
     Footnote,
@@ -31,11 +33,13 @@ def split_chapters(
     paragraphs: list[Paragraph],
     default_title: str,
     footnotes: list[Footnote] | None = None,
+    bookmarked: Collection[str] = (),
 ) -> tuple[list[Chapter], list[Note]]:
     """Group paragraphs under chapter headings.
 
     A HEADING paragraph starts a chapter when it has the chapter font size
-    (see `_chapter_size`) or chapter-like text ("თავი I"). Other headings
+    (see `_chapter_size`), chapter-like text ("თავი I"), or is a title in
+    `bookmarked` (compared with `bookmarks.norm`). Other headings
     stay inside their chapter, except a subtitle right under the chapter
     heading, which joins its title ("თავი I. ბოცვრის სოროში"). Paragraphs
     before the first chapter (a title page, a dedication) become an opening
@@ -44,13 +48,14 @@ def split_chapters(
     """
     headings = [p for p in paragraphs if p.kind == ParagraphKind.HEADING]
     level = _chapter_size(headings)
+    marked = {norm(t) for t in bookmarked}
     notes: list[Note] = []
 
     def starts_chapter(p: Paragraph) -> bool:
         if p.kind != ParagraphKind.HEADING:
             return False
         by_size = level is not None and abs(p.font_size - level) < 0.3
-        by_text = is_chapter_text(p.text)
+        by_text = is_chapter_text(p.text) or norm(p.text) in marked
         if by_size and not by_text:
             notes.append(
                 Note(

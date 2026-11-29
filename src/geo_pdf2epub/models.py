@@ -68,6 +68,15 @@ class Paragraph:
 
 
 @dataclass(frozen=True, slots=True)
+class Bookmark:
+    """An entry of the PDF's outline (the bookmarks panel)."""
+
+    level: int  # 1 = top
+    title: str
+    page: int  # 0-based
+
+
+@dataclass(frozen=True, slots=True)
 class PageImage:
     """A picture placed on a page, with its box in PDF points."""
 

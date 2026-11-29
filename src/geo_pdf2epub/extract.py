@@ -7,7 +7,7 @@ from typing import Any
 
 import pymupdf
 
-from .models import BOLD_OFF, BOLD_ON, ITALIC_OFF, ITALIC_ON, PageImage, RawLine
+from .models import BOLD_OFF, BOLD_ON, ITALIC_OFF, ITALIC_ON, Bookmark, PageImage, RawLine
 
 # PyMuPDF span flag bits
 _FLAG_ITALIC = 1 << 1
@@ -282,6 +282,16 @@ def _image_bytes(doc: pymupdf.Document, xref: int) -> tuple[bytes, str] | None:
         return pix.tobytes("jpeg", jpg_quality=90), "jpg"
     except Exception:  # MuPDF's errors aren't RuntimeErrors
         return None  # damaged or unsupported picture: leave it out
+
+
+def pdf_bookmarks(pdf_bytes: bytes) -> list[Bookmark]:
+    """The PDF's outline, in order; entries that point nowhere are left out."""
+    with open_pdf(pdf_bytes) as doc:
+        return [
+            Bookmark(level=level, title=normalize_text(title).strip(), page=page - 1)
+            for level, title, page in doc.get_toc(simple=True)
+            if page >= 1
+        ]
 
 
 def pdf_author(pdf_bytes: bytes) -> str | None:

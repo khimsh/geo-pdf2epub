@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Collection
 from dataclasses import dataclass
 from statistics import median
 
@@ -121,7 +122,9 @@ def chapter_titles(lines: list[RawLine], layout: Layout) -> set[int]:
     return found
 
 
-def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]:
+def build_paragraphs(
+    lines: list[RawLine], chapter_lines: Collection[int] = ()
+) -> tuple[list[Paragraph], list[Note]]:
     """Group consecutive lines into paragraphs.
 
     A new paragraph starts when the line is indented, follows a short line,
@@ -137,15 +140,17 @@ def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]
     so it gets a Note.
 
     Lines are joined with a space, or across a hyphen by `Dehyphenator`,
-    which uses word counts from the whole book.
+    which uses word counts from the whole book. `chapter_lines` (indexes
+    into `lines`, e.g. from bookmarks) are headings whatever they look like.
     """
+    forced = {id(lines[i]) for i in chapter_lines}
     lines = [line for line in lines if line.text.strip()]
     if not lines:
         return [], []
     layout = Layout.of(lines)
     uses_indent = sum(map(layout.indented, lines)) > 0.05 * len(lines)
     dehyphenator = Dehyphenator.from_lines(line.text for line in lines)
-    titles = chapter_titles(lines, layout)
+    titles = chapter_titles(lines, layout) | {i for i, ln in enumerate(lines) if id(ln) in forced}
     title_lines = {id(lines[i]) for i in titles}
 
     paras: list[Paragraph] = []

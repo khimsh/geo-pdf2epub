@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from . import bookmarks as bookmarks_
 from . import chapters, clean, epub, extract, footnotes, metadata, paragraphs
 from . import images as images_
 from .metadata import Metadata
-from .models import Chapter, Note, PageImage, RawLine
+from .models import Bookmark, Chapter, Note, PageImage, RawLine
 
 
 @dataclass(slots=True)
@@ -46,6 +47,7 @@ def convert(
         meta=meta,
         filename=filename,
         pdf_author=extract.pdf_author(pdf_bytes),
+        bookmarks=extract.pdf_bookmarks(pdf_bytes),
         # The cover page is already the cover.
         images=[img for img in pictures if img.page != cover_page],
         cover_jpeg=(
@@ -66,6 +68,7 @@ def convert_lines(
     pdf_author: str | None = None,
     cover_jpeg: bytes | None = None,
     images: list[PageImage] | None = None,
+    bookmarks: list[Bookmark] | None = None,
 ) -> Result:
     """Everything after extraction. Usable with lines loaded from JSON."""
     given = meta or Metadata()
@@ -84,12 +87,21 @@ def convert_lines(
     pictures, n = images_.select(images or [], lines)
     notes += n
     lines, spots = images_.close_gaps(lines, pictures)
-    paras, n = paragraphs.build_paragraphs(lines)
+    marks, n = bookmarks_.chapter_bookmarks(bookmarks or [], info.title)
+    notes += n
+    chapter_lines, n = bookmarks_.find_title_lines(lines, marks)
+    notes += n
+    paras, n = paragraphs.build_paragraphs(lines, chapter_lines)
     notes += n
     if spots:
         layout = paragraphs.Layout.of([ln for ln in lines if ln.text.strip()])
         paras, pictures = images_.place(paras, spots, layout.right - layout.left)
-    chaps, n = chapters.split_chapters(paras, default_title=title, footnotes=fns)
+    chaps, n = chapters.split_chapters(
+        paras,
+        default_title=title,
+        footnotes=fns,
+        bookmarked=[m.title for m in marks] + [lines[i].text for i in chapter_lines],
+    )
     notes += n
 
     book = epub.build_epub(
