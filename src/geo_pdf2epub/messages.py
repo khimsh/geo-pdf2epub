@@ -170,6 +170,17 @@ MESSAGES: dict[str, dict[Lang, Template]] = {
         "en": "picture on {n} pages: page decoration, left out",
         "ka": "სურათი {n} გვერდზეა: გვერდის მორთულობა, გამოტოვებულია",
     },
+    "image.floated": {
+        "en": "text runs beside the picture: floated {side} at its paragraph's start",
+        "ka": lambda p: "სურათის გვერდით ტექსტია: აბზაცის დასაწყისში, "
+        + ("მარცხნივ" if p["side"] == "left" else "მარჯვნივ") + " მოთავსდა",
+    },
+    "image.initial": {
+        "en": "small picture opening a paragraph: maybe a decorated initial letter, "
+        "missing from the text - check the paragraph's first word",
+        "ka": "აბზაცის დასაწყისში პატარა სურათია: შესაძლოა მორთული საწყისი ასოა, "
+        "რომელიც ტექსტს აკლია - გადაამოწმეთ პირველი სიტყვა",
+    },
     "image.background": {
         "en": "text printed over the picture: page background, left out",
         "ka": "სურათზე ტექსტია დაბეჭდილი: გვერდის ფონი, გამოტოვებულია",

@@ -14,7 +14,7 @@ import pytest
 from geo_pdf2epub import images
 from geo_pdf2epub.epub import build_epub
 from geo_pdf2epub.extract import extract_images
-from geo_pdf2epub.models import Chapter, PageImage, Paragraph, ParagraphKind, RawLine
+from geo_pdf2epub.models import Chapter, PageImage, Paragraph, ParagraphKind, RawLine, image_ref
 from geo_pdf2epub.paragraphs import build_paragraphs
 from geo_pdf2epub.pipeline import convert
 
@@ -105,7 +105,7 @@ def test_paragraph_around_a_picture_stays_whole_and_has_no_scene_break() -> None
     pic = picture(0, 90, 380)
     moved, spots = images.close_gaps(rows, [pic])
     paras, _ = build_paragraphs(moved)
-    paras, files = images.place(paras, spots, text_width=RIGHT - LEFT)
+    paras, files, _ = images.place(paras, spots, text_width=RIGHT - LEFT)
     assert [p.kind.value for p in paras] == ["text", "image", "text"]
     assert paras[0].text.endswith("ძილს ჰგვრიდა.")
     assert paras[1].text == pic.name
@@ -116,7 +116,7 @@ def test_small_picture_keeps_its_width_and_one_file_per_picture() -> None:
     paras = [Paragraph("ა", 0, y0=40), Paragraph("ბ", 1, y0=40)]
     owl = picture(0, 100, 190, x0=278, x1=337)
     again = picture(1, 10, 100, x0=278, x1=337)
-    out, files = images.place(paras, [(owl, 40.01), (again, 0.0)], text_width=350)
+    out, files, _ = images.place(paras, [(owl, 40.01), (again, 0.0)], text_width=350)
     assert [p.kind.value for p in out] == ["text", "image", "image", "text"]
     assert [f.scale for f in files] == [0.17]
 
@@ -146,3 +146,50 @@ def test_book_with_pictures_passes_epubcheck(sample_pdf: bytes, tmp_path: Path) 
     book.write_bytes(result.epub)
     run = subprocess.run([str(shutil.which("epubcheck")), str(book)], capture_output=True, text=True)
     assert "No errors or warnings detected." in run.stdout, run.stdout
+
+
+# --- pictures with text beside them ------------------------------------------
+
+
+def test_picture_beside_text_floats_into_that_paragraph() -> None:
+    # Salome p.21: a picture across the page, then a story opening with a
+    # decorated initial "დ" (a picture) and its text to the right.
+    rows = [
+        line(0, 40, "ბოლო სტრიქონი წინა ამბისა, რომელიც აქ მთავრდება.", x1=300),
+        line(0, 460, "ძლიერნი სულნი", x0=214, x1=318),
+        line(0, 525, "იახ, იყვნენ ადამიანები ძლიერი სულით, ამაყნი", x0=168),
+        line(0, 538, "დაუდგომელნი. თავი ზე-კაცათ მიაჩნდათ, თვისი", x0=168),
+        line(0, 551, "კანონათ, პიროვნების გამოჩენა უმაღლეს მიზნათ.", x0=168, x1=300),
+        line(0, 600, "აზროვნებდენ არა წუთებით, წლობით იყვენ.", x0=53, x1=300),
+    ]
+    picture_above = picture(0, 263, 416, x0=160, x1=373, key=81)
+    initial = picture(0, 524, 610, x0=76, x1=157, key=84)
+    moved, spots = images.close_gaps(rows, [picture_above, initial])
+    assert [(img.key, img.side) for img, _ in spots] == [(81, ""), (84, "left")]
+    paras, _ = build_paragraphs(moved)
+    paras, files, notes = images.place(paras, spots, text_width=RIGHT - LEFT)
+    host = next(p for p in paras if "იახ" in p.text)
+    assert host.text.startswith(image_ref(84) + "იახ, იყვნენ")
+    assert [p.kind.value for p in paras].count("image") == 1  # only the wide one is a block
+    assert {f.key for f in files} == {81, 84}
+    assert [n.key for n in notes] == ["image.initial"]
+
+
+def test_wide_picture_beside_text_stays_a_block() -> None:
+    rows = [line(0, 40 + STEP * k, "ტექსტი გვერდით", x0=330) for k in range(8)]
+    wide = picture(0, 40, 160, x0=36, x1=320)  # 81% of the text width
+    moved, spots = images.close_gaps(rows, [wide])
+    paras, _ = build_paragraphs(moved)
+    paras, _, notes = images.place(paras, spots, text_width=RIGHT - LEFT)
+    assert [p.kind.value for p in paras] == ["text", "image"]  # a block after its paragraph
+    assert not any(image_ref(wide.key) in p.text for p in paras) and notes == []
+
+
+def test_epub_renders_floated_picture_inside_its_paragraph() -> None:
+    initial = PageImage(page=0, x0=76, y0=524, x1=157, y1=610, key=84, data=b"\x89PNG", ext="png",
+                        scale=0.19, side="left")
+    para = Paragraph(image_ref(84) + "იახ, იყვნენ ადამიანები", 0)
+    with zipfile.ZipFile(io.BytesIO(build_epub([Chapter("t", [para])], title="t", images=[initial]))) as z:
+        html = z.read("EPUB/chapter_001.xhtml").decode()
+    assert ('<p><img class="float-left" src="images/image_0084.png" alt="" style="width: 19%"/>'
+            "იახ, იყვნენ ადამიანები</p>") in html

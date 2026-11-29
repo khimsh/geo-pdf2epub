@@ -15,6 +15,7 @@ from .models import (
     BOLD_OFF,
     BOLD_ON,
     FOOTNOTE_REF,
+    IMAGE_REF,
     ITALIC_OFF,
     ITALIC_ON,
     SPACED_OFF,
@@ -55,6 +56,8 @@ span.spaced { letter-spacing: 0.15em; }
 p.speech { text-indent: 0; margin-top: 0.4em; }
 b.speaker { font-weight: bold; }
 p.stage { text-indent: 0; font-style: italic; margin: 0.6em 0 0.6em 1.5em; }
+img.float-left { float: left; margin: 0.2em 0.8em 0.2em 0; }
+img.float-right { float: right; margin: 0.2em 0 0.2em 0.8em; }
 figure.image { margin: 1em 0; text-align: center; page-break-inside: avoid; break-inside: avoid; }
 figure.image img { max-width: 100%; max-height: 95vh; height: auto; object-fit: contain; }
 """
@@ -186,7 +189,13 @@ def build_epub(
     for part, file, first in files:
         item = epub.EpubHtml(title=part.title, file_name=file, lang=meta.language)
         item.content = _chapter_html(
-            part, file, targets, continued=not first, scales=scales, above=above.get(file, [])
+            part,
+            file,
+            targets,
+            continued=not first,
+            scales=scales,
+            above=above.get(file, []),
+            floats={img.key: img for img in images or [] if img.side},
         )
         item.add_item(style)
         book.add_item(item)
@@ -319,6 +328,7 @@ def _chapter_html(
     continued: bool = False,
     scales: dict[str, float] | None = None,
     above: list[Chapter] | None = None,
+    floats: dict[int, PageImage] | None = None,
 ) -> str:
     """XHTML body of one file. A `continued` part of a chapter gets no h1.
 
@@ -340,7 +350,17 @@ def _chapter_html(
                 f'href="{href}"><sup>{escape(label)}</sup></a>'
             )
 
-        return FOOTNOTE_REF.sub(link, escape(text))
+        def picture(m: re.Match[str]) -> str:
+            img = (floats or {}).get(int(m.group(1)))
+            if img is None:
+                return ""
+            width = round(100 * img.scale)
+            return (
+                f'<img class="float-{img.side}" src="{escape(img.name)}" alt="" '
+                f'style="width: {width}%"/>'
+            )
+
+        return IMAGE_REF.sub(picture, FOOTNOTE_REF.sub(link, escape(text)))
 
     # A section that opens with its own headings (a title page) needs no h1.
     starts_with_heading = bool(chapter.paragraphs) and (

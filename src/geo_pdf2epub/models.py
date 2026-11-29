@@ -93,6 +93,7 @@ class PageImage:
     data: bytes = field(repr=False)
     ext: str = "jpg"  # "jpg" or "png"
     scale: float = 1.0  # shown width as a share of the text width
+    side: str = ""  # "left"/"right" when text runs beside it (images.py)
 
     @property
     def width(self) -> float:
@@ -131,6 +132,15 @@ def footnote_ref(footnote_id: int) -> str:
     return f"{_REF_OPEN}{footnote_id}{_REF_CLOSE}"
 
 
+# A picture floated beside a paragraph's text, placed at its start.
+_IMG_OPEN, _IMG_CLOSE = "\ue002", "\ue003"
+IMAGE_REF = re.compile(f"{_IMG_OPEN}(\\d+){_IMG_CLOSE}")
+
+
+def image_ref(key: int) -> str:
+    return f"{_IMG_OPEN}{key}{_IMG_CLOSE}"
+
+
 # Inline bold/italic from the PDF, kept in the text as private-use markers
 # that switch a style on or off. They travel through every stage with the
 # text; compare text with `plain()`, and epub.py turns them into <b>/<i>.
@@ -145,7 +155,7 @@ STYLE_MARK = re.compile(f"[{STYLE_CHARS}]")
 
 def plain(text: str) -> str:
     """Text without style markers, for matching and comparing."""
-    return STYLE_MARK.sub("", text)
+    return IMAGE_REF.sub("", STYLE_MARK.sub("", text))
 
 
 # A line that is only a scene-break ornament: "* * *", "•••", "#".

@@ -34,6 +34,7 @@ from geo_pdf2epub.models import (
     BOLD_OFF,
     BOLD_ON,
     FOOTNOTE_REF,
+    IMAGE_REF,
     ITALIC_OFF,
     ITALIC_ON,
     SPACED_OFF,
@@ -55,7 +56,8 @@ _SHOW = str.maketrans(
 
 def readable(text: str) -> str:
     """Paragraph text with **bold**, _italic_, {spaced} and [^n] footnote markers."""
-    return FOOTNOTE_REF.sub(r"[^\1]", text).translate(_SHOW).replace("\n", " / ")
+    text = IMAGE_REF.sub(r"[image \1] ", FOOTNOTE_REF.sub(r"[^\1]", text))
+    return text.translate(_SHOW).replace("\n", " / ")
 
 
 def text_dump(result: Result) -> list[str]:

@@ -12,6 +12,8 @@ picture becomes a block between paragraphs. Three steps:
    around it stays one paragraph. It returns where each picture now sits.
 3. `place` puts each picture after the paragraph that starts above it:
    a paragraph interrupted by a picture is kept whole, picture after it.
+   A picture with text beside it (wrapped around, or a decorated initial
+   letter) is floated to its side at the start of that text's paragraph.
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ from dataclasses import replace
 from statistics import median
 
 from .messages import note
-from .models import Note, NoteKind, PageImage, Paragraph, ParagraphKind, RawLine
+from .models import Note, NoteKind, PageImage, Paragraph, ParagraphKind, RawLine, image_ref
 
 # Pictures smaller than this (points, either side) are ornaments or lettering.
 MIN_SIZE = 40.0
@@ -31,6 +33,12 @@ MAX_REPEATS = 3
 BACKGROUND_LINES = 2
 # Shown at full text width when wider than this share of it.
 FULL_WIDTH = 0.9
+# Wider than this share of the text width, a picture isn't floated beside
+# text in the EPUB (too little room left): it's shown on its own.
+MAX_FLOAT = 0.6
+# Narrower than this share and beside a paragraph's first lines: maybe a
+# decorated initial letter, whose letter is in the picture, not the text.
+INITIAL_WIDTH = 0.25
 
 
 def select(images: list[PageImage], lines: list[RawLine]) -> tuple[list[PageImage], list[Note]]:
@@ -64,7 +72,7 @@ def select(images: list[PageImage], lines: list[RawLine]) -> tuple[list[PageImag
     return kept, notes
 
 
-def _note(img: PageImage, key: str, **params: int) -> Note:
+def _note(img: PageImage, key: str, **params: int | str) -> Note:
     size = f"{img.width:.0f}×{img.height:.0f}pt"
     return note(img.page, NoteKind.IMAGE, key, f"{img.name} {size}", **params)
 
@@ -102,12 +110,19 @@ def close_gaps(
         for img in sorted(pics, key=lambda im: im.y0):
             above = [i for i in idx if lines[i].y1 <= img.y0 + 1]
             below = [i for i in idx if lines[i].y0 >= img.y1 - 1]
-            beside = any(lines[i].y0 < img.y1 - 1 and lines[i].y1 > img.y0 + 1 for i in idx)
+            beside = [i for i in idx if lines[i].y0 < img.y1 - 1 and lines[i].y1 > img.y0 + 1]
+            if beside:
+                # Text runs beside it: float it to its side, by the first such line.
+                text_mid = median((lines[i].x0 + lines[i].x1) / 2 for i in beside)
+                side = "left" if (img.x0 + img.x1) / 2 < text_mid else "right"
+                # Its position where that line now is (pictures above move text up).
+                spots.append((replace(img, side=side), out[beside[0]].y0))
+                continue
             if above and (spot is None or out[above[-1]].y0 > spot):
                 anchor = out[above[-1]].y0
             else:  # page top, or right below the previous picture
                 anchor = spot if spot is not None else img.y0
-            if below and not beside:
+            if below:
                 target = anchor + spacing
                 shift = out[below[0]].y0 - target
                 for i in below:
@@ -122,27 +137,58 @@ def place(
     paragraphs: list[Paragraph],
     spots: list[tuple[PageImage, float]],
     text_width: float,
-) -> tuple[list[Paragraph], list[PageImage]]:
-    """Paragraphs with IMAGE paragraphs inserted, and the pictures to store.
+) -> tuple[list[Paragraph], list[PageImage], list[Note]]:
+    """Paragraphs with the pictures put in, the pictures to store, and notes.
 
-    Each picture goes before the first paragraph that starts below it.
-    A picture placed twice is stored once; its shown width (a share of the
-    text width) is taken from its first placement.
+    Each picture goes before the first paragraph that starts below it. One
+    with text beside it goes into the paragraph holding the first line
+    beside it, at its start, as an `image_ref` floated to its side (unless
+    it's too wide to float). A picture placed twice is stored once; its
+    shown width (a share of the text width) is from its first placement.
     """
-    out: list[Paragraph] = []
     files: dict[str, PageImage] = {}
-    pending = list(spots)
+
+    def stored(img: PageImage) -> PageImage:
+        if img.name not in files:
+            scale = img.width / text_width if text_width > 0 else 1.0
+            files[img.name] = replace(img, scale=1.0 if scale > FULL_WIDTH else round(scale, 2))
+        return files[img.name]
+
+    blocks: list[tuple[PageImage, float]] = []
+    floats: list[tuple[PageImage, float]] = []
+    for img, y in spots:
+        too_wide = text_width > 0 and img.width / text_width > MAX_FLOAT
+        (floats if img.side and not too_wide else blocks).append((img, y))
+
+    out: list[Paragraph] = []
+    pending = list(blocks)
 
     def flush(page: int, y0: float) -> None:
         while pending and (pending[0][0].page, pending[0][1]) < (page, y0):
             img, y = pending.pop(0)
-            if img.name not in files:
-                scale = img.width / text_width if text_width > 0 else 1.0
-                files[img.name] = replace(img, scale=1.0 if scale > FULL_WIDTH else round(scale, 2))
+            stored(img)
             out.append(Paragraph(text=img.name, page=img.page, kind=ParagraphKind.IMAGE, y0=y))
 
     for p in paragraphs:
         flush(p.page, p.y0)
         out.append(p)
     flush(10**9, 0.0)
-    return out, list(files.values())
+
+    notes: list[Note] = []
+    for img, y in floats:
+        # The paragraph holding the first line beside the picture.
+        host = None
+        for p in out:
+            if p.kind not in (ParagraphKind.IMAGE, ParagraphKind.SCENE_BREAK) and (p.page, p.y0) <= (img.page, y + 0.5):
+                host = p
+        if host is None:
+            continue
+        host.text = image_ref(stored(img).key) + host.text
+        initial = (  # small, and the paragraph opens beside it
+            text_width > 0
+            and img.width / text_width < INITIAL_WIDTH
+            and host.page == img.page
+            and abs(host.y0 - y) < 1
+        )
+        notes.append(_note(img, "image.initial" if initial else "image.floated", side=img.side))
+    return out, list(files.values()), notes

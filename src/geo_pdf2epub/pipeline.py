@@ -9,7 +9,16 @@ from . import chapters, clean, epub, extract, footnotes, metadata, paragraphs, s
 from . import images as images_
 from .metadata import Metadata
 from .messages import note
-from .models import Bookmark, Chapter, Note, NoteKind, PageImage, ParagraphKind, RawLine
+from .models import (
+    IMAGE_REF,
+    Bookmark,
+    Chapter,
+    Note,
+    NoteKind,
+    PageImage,
+    ParagraphKind,
+    RawLine,
+)
 
 
 @dataclass(slots=True)
@@ -117,7 +126,8 @@ def convert_lines(
     notes += n
     if spots:
         layout = paragraphs.Layout.of([ln for ln in lines if ln.text.strip()])
-        paras, pictures = images_.place(paras, spots, layout.right - layout.left)
+        paras, pictures, n = images_.place(paras, spots, layout.right - layout.left)
+        notes += n
     chaps, n = chapters.split_chapters(
         paras,
         default_title=title,
@@ -132,6 +142,8 @@ def convert_lines(
         chaps, n = titlepage.drop_pdf_title_page(chaps, info)
         notes += n
     used = {p.text for ch in chaps for p in ch.paragraphs if p.kind == ParagraphKind.IMAGE}
+    floated = {int(k) for ch in chaps for p in ch.paragraphs for k in IMAGE_REF.findall(p.text)}
+    used |= {img.name for img in pictures if img.key in floated}
 
     book = epub.build_epub(
         chaps,
