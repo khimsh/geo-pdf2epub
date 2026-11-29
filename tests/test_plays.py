@@ -200,9 +200,16 @@ def test_epub_renders_speakers_verse_and_directions() -> None:
     assert '<p class="stage">ორივენი უხერხულად იცინიან.</p>' in html
 
 
-def test_an_act_and_its_first_scene_make_one_chapter() -> None:
+def test_scenes_nest_under_their_act() -> None:
     h, t = ParagraphKind.HEADING, ParagraphKind.TEXT
     paras = [Paragraph("მოქმედება მეორე", 0, h), Paragraph("სურათი I", 0, h), Paragraph("ა", 0, t),
-             Paragraph("სურათი II", 1, h), Paragraph("ბ", 1, t)]
+             Paragraph("სურათი II", 1, h), Paragraph("ბ", 1, t),
+             Paragraph("მოქმედება მესამე", 2, h), Paragraph("სურათი I", 2, h), Paragraph("გ", 2, t)]
     chapters, _ = split_chapters(paras, default_title="ჰამლეტი")
-    assert [c.title for c in chapters] == ["მოქმედება მეორე. სურათი I", "სურათი II"]
+    assert [(c.title, c.level, len(c.paragraphs)) for c in chapters] == [
+        ("მოქმედება მეორე", 1, 0),  # no text of its own: no file, its title goes above the scene
+        ("სურათი I", 2, 1),
+        ("სურათი II", 2, 1),
+        ("მოქმედება მესამე", 1, 0),
+        ("სურათი I", 2, 1),
+    ]

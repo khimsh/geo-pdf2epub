@@ -85,7 +85,8 @@ def stats(result: Result, epubcheck: str | None) -> dict[str, Any]:
     meta = result.metadata
     return {
         "chapters": len(result.chapters),
-        "chapter titles": [ch.title for ch in result.chapters],
+        # Deeper levels of the table of contents indented: "  სურათი I".
+        "chapter titles": ["  " * (ch.level - 1) + ch.title for ch in result.chapters],
         "paragraphs": dict(sorted(kinds.items())),
         "one-word paragraphs": sum(1 for t in texts if len(t.split()) == 1),
         "footnotes": sum(len(ch.footnotes) for ch in result.chapters),

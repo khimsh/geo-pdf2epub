@@ -122,7 +122,10 @@ def convert_lines(
         paras,
         default_title=title,
         footnotes=fns,
-        bookmarked=[m.title for m in marks] + [lines[i].text for i in chapter_lines],
+        bookmark_levels={  # titles found on their pages, merged where split
+            **{m.title: m.level for m in chapter_lines.values()},
+            **{lines[i].text: m.level for i, m in chapter_lines.items()},
+        },
     )
     notes += n
     if title_page:

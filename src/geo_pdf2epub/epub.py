@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import re
 from collections.abc import Callable
+from typing import Any
 from html import escape
 
 from ebooklib import epub
@@ -33,6 +34,7 @@ body { line-height: 1.5; }
 p { margin: 0; text-indent: 1.5em; text-align: justify; }
 h1 + p, h2 + p, hr + p, blockquote + p { text-indent: 0; }
 h1 { text-align: center; margin: 2em 0 1em; }
+h1.part { margin-bottom: 0; }
 hr { border: none; text-align: center; margin: 1em 0; }
 hr::after { content: "* * *"; }
 a.noteref { text-decoration: none; }
@@ -157,27 +159,40 @@ def build_epub(
 
     # (part, file, is first part of its chapter); chapter_001.xhtml,
     # then chapter_001_002.xhtml ... for the rest of a long chapter.
+    # A chapter with no paragraphs (an act right before its first scene)
+    # gets no file: its title is printed above the next chapter's, and its
+    # entry in the table of contents points there.
     files: list[tuple[Chapter, str, bool]] = []
+    first_file: dict[int, str] = {}  # chapter index -> its file, or the next one's
+    pending: list[Chapter] = []  # empty chapters waiting for the next file
+    above: dict[str, list[Chapter]] = {}  # file -> titles to print above its own
     for number, chapter in enumerate(chapters, start=1):
+        if not chapter.paragraphs and not chapter.footnotes:
+            pending.append(chapter)
+            continue
         for k, part in enumerate(split_parts(chapter), start=1):
             name = f"chapter_{number:03}.xhtml" if k == 1 else f"chapter_{number:03}_{k:03}.xhtml"
             files.append((part, name, k == 1))
+        opening = f"chapter_{number:03}.xhtml"
+        above[opening] = pending
+        for i in range(len(first_file), number):
+            first_file[i] = opening
+        pending = []
     # footnote id -> (label, file holding its text), for links across files
     targets = {
         fn.id: (fn.label, file) for part, file, _ in files for fn in part.footnotes
     }
     items: list[epub.EpubHtml] = []
-    toc: list[epub.EpubHtml] = []
     for part, file, first in files:
         item = epub.EpubHtml(title=part.title, file_name=file, lang=meta.language)
-        item.content = _chapter_html(part, file, targets, continued=not first, scales=scales)
+        item.content = _chapter_html(
+            part, file, targets, continued=not first, scales=scales, above=above.get(file, [])
+        )
         item.add_item(style)
         book.add_item(item)
         items.append(item)
-        if first:
-            toc.append(item)
 
-    book.toc = toc
+    book.toc = _toc(chapters, first_file)
     book.add_item(epub.EpubNcx())
     book.add_item(epub.EpubNav())
     front: list[epub.EpubHtml | str] = []
@@ -243,6 +258,34 @@ def _italic_parens(text: str) -> str:
     return _PARENS.sub(lambda m: f"{ITALIC_ON}{m.group()}{ITALIC_OFF}", text)
 
 
+TocEntry = Any  # epub.Link, or (epub.Section, [entries]) for one with children
+
+
+def _toc(chapters: list[Chapter], first_file: dict[int, str]) -> list[TocEntry]:
+    """Nested table of contents from chapter levels.
+
+    A chapter with deeper chapters after it becomes a section holding them,
+    linked to its own file (or, for an empty act, its first scene's).
+    """
+    def build(start: int, level: int) -> tuple[list[TocEntry], int]:
+        entries: list[TocEntry] = []
+        i = start
+        while i < len(chapters) and chapters[i].level >= level:
+            chapter, href = chapters[i], first_file.get(i)
+            if href is None:  # an empty chapter at the very end: nothing to link
+                i += 1
+                continue
+            children, nxt = build(i + 1, chapter.level + 1)
+            if children:
+                entries.append((epub.Section(chapter.title, href=href), children))
+            else:
+                entries.append(epub.Link(href, chapter.title, f"toc{i}"))
+            i = nxt
+        return entries, i
+
+    return build(0, 1)[0]
+
+
 def _styled(text: str, render: Callable[[str], str]) -> str:
     """Turn style markers into well-nested <b>/<i>/<span> around rendered text.
 
@@ -275,6 +318,7 @@ def _chapter_html(
     targets: dict[int, tuple[str, str]],
     continued: bool = False,
     scales: dict[str, float] | None = None,
+    above: list[Chapter] | None = None,
 ) -> str:
     """XHTML body of one file. A `continued` part of a chapter gets no h1.
 
@@ -302,9 +346,9 @@ def _chapter_html(
     starts_with_heading = bool(chapter.paragraphs) and (
         chapter.paragraphs[0].kind == ParagraphKind.HEADING
     )
-    parts = (
-        [] if starts_with_heading or continued else [f"<h1>{escape(chapter.title)}</h1>"]
-    )
+    parts = [f'<h1 class="part">{escape(c.title)}</h1>' for c in above or []]
+    if not (starts_with_heading or continued):
+        parts.append(f"<h1>{escape(chapter.title)}</h1>")
     in_quote = False
     for paragraph in chapter.paragraphs:
         if paragraph.kind.quoted != in_quote:

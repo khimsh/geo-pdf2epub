@@ -8,7 +8,9 @@ remove one.
 Not every bookmark is a chapter: "* * *" bookmarks mark scene breaks
 (found from the text anyway), and one for the book's own title points at
 the title page. Of the rest, the top level with at least two entries is
-the chapter level. Each one is matched to its title line on its page.
+the chapter level, and deeper levels (a play's acts under its title) are
+kept for the nested table of contents. Each one is matched to its title
+line on its page.
 """
 
 from __future__ import annotations
@@ -39,7 +41,7 @@ def chapter_bookmarks(
     rest = [b for b in named if norm(b.title) != title]
     levels = sorted({b.level for b in rest})
     level = next((lv for lv in levels if sum(b.level == lv for b in rest) >= MIN_CHAPTERS), None)
-    chosen = [b for b in rest if b.level == level]
+    chosen = [b for b in rest if level is not None and b.level >= level]
     notes: list[Note] = []
     if bookmarks:
         notes.append(
@@ -59,14 +61,14 @@ def chapter_bookmarks(
 
 def find_title_lines(
     lines: list[RawLine], marks: list[Bookmark]
-) -> tuple[set[int], list[Note]]:
-    """Indexes of the lines where bookmarked chapters start.
+) -> tuple[dict[int, Bookmark], list[Note]]:
+    """Lines where bookmarked chapters start: line index -> its bookmark.
 
     A line matches when its text is the bookmark's title, or the start of
     it (a title wrapped over two lines). The search starts at the top of
     the bookmark's page.
     """
-    found: set[int] = set()
+    found: dict[int, Bookmark] = {}
     notes: list[Note] = []
     start = 0
     for mark in marks:
@@ -87,6 +89,25 @@ def find_title_lines(
                 note(mark.page, NoteKind.HEADING, "bookmark.not_found", mark.title)
             )
             continue
-        found.add(hit)
+        found[hit] = mark
         start = hit + 1
-    return found, notes
+    return _join_split_titles(found), notes
+
+
+def _join_split_titles(found: dict[int, Bookmark]) -> dict[int, Bookmark]:
+    """One bookmark for a title some PDFs bookmark line by line.
+
+    "რომეო" and "და ჯულიეტა": two bookmarks at the same level, on the same
+    page, on consecutive lines, are one title on two lines.
+    """
+    out: dict[int, Bookmark] = {}
+    last: int | None = None
+    for i in sorted(found):
+        mark = found[i]
+        prev = out.get(last) if last is not None else None
+        if prev is not None and last == i - 1 and prev.level == mark.level and prev.page == mark.page:
+            out[last] = Bookmark(prev.level, f"{prev.title} {mark.title}", prev.page)
+        else:
+            out[i] = mark
+        last = i
+    return out

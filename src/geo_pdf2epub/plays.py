@@ -295,7 +295,14 @@ def build(
         if id(line) not in heading_ids and new_block and _scene_title(text, line, layout):
             heading_ids.add(id(line))
         if id(line) in heading_ids:
-            if paras and paras[-1].kind == ParagraphKind.HEADING and not new_block:
+            wrapped = (  # a title on two lines, but not "მაკბეტი" + "მოქმედება პირველი"
+                paras
+                and paras[-1].kind == ParagraphKind.HEADING
+                and not new_block
+                and not is_chapter_text(text)
+                and not is_chapter_text(paras[-1].text)
+            )
+            if wrapped:
                 join_last(line)
             else:
                 add(ParagraphKind.HEADING, line)

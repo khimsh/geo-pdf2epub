@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
-from collections.abc import Collection
+from collections.abc import Mapping
+from dataclasses import dataclass
 
 from .bookmarks import norm
 from .messages import note
@@ -30,26 +32,84 @@ def _chapter_size(headings: list[Paragraph]) -> float | None:
     return max(repeated)[1] if repeated else None
 
 
+# Title words by depth: a book holds parts (or a play acts), which hold
+# chapters (or scenes). "მოქმედება მეორე", "პირველი სურათი".
+_RANKS = (
+    re.compile(r"წიგნი"),
+    re.compile(r"ნაწილი|მოქმედება|აქტი"),
+    re.compile(r"თავი|სურათი|სცენა|სანახავი"),
+)
+
+
+def _rank(title: str) -> int | None:
+    """Depth by the title's word: 0 book, 1 part or act, 2 chapter or scene."""
+    if not is_chapter_text(title.split(".")[0]):
+        return None
+    head = " ".join(title.split()[:2])
+    return next((r for r, pattern in enumerate(_RANKS) if pattern.search(head)), None)
+
+
+@dataclass(frozen=True, slots=True)
+class _Key:
+    bookmark: int | None  # bookmark level, if the title is bookmarked
+    rank: int | None  # depth by title word (`_rank`)
+
+
+def _levels(keys: list[_Key]) -> list[int]:
+    """Table-of-contents levels (1 = top) for chapters in order.
+
+    Bookmark levels and title words are put on one scale: where bookmarked
+    titles have a title word too, the most common difference lines them up
+    (a play's "მოქმედება პირველი" is a level-2 bookmark, so its scenes go
+    to 3). A title with neither sits with the last titled chapter before
+    it. Then a chapter nests under the nearest earlier one that is higher.
+    """
+    shifts = Counter(k.bookmark - k.rank for k in keys if k.bookmark is not None and k.rank is not None)
+    shift = shifts.most_common(1)[0][0] if shifts else 0
+    depth: list[float | None] = [
+        k.bookmark if k.bookmark is not None else (k.rank + shift if k.rank is not None else None)
+        for k in keys
+    ]
+    known = [d for d in depth if d is not None]
+    last = min(known) if known else 0.0
+    filled: list[float] = []
+    for d, k in zip(depth, keys):
+        if d is None:
+            d = last
+        elif k.bookmark is None:
+            last = d  # a titled chapter; untitled ones after it sit beside it
+        filled.append(d)
+    out: list[int] = []
+    stack: list[float] = []
+    for d in filled:
+        while stack and stack[-1] >= d:
+            stack.pop()
+        stack.append(d)
+        out.append(len(stack))
+    return out
+
+
 def split_chapters(
     paragraphs: list[Paragraph],
     default_title: str,
     footnotes: list[Footnote] | None = None,
-    bookmarked: Collection[str] = (),
+    bookmark_levels: Mapping[str, int] | None = None,
 ) -> tuple[list[Chapter], list[Note]]:
     """Group paragraphs under chapter headings.
 
     A HEADING paragraph starts a chapter when it has the chapter font size
     (see `_chapter_size`), chapter-like text ("თავი I"), or is a title in
-    `bookmarked` (compared with `bookmarks.norm`). Other headings
+    `bookmark_levels` (title -> bookmark level). Other headings
     stay inside their chapter, except a subtitle right under the chapter
     heading, which joins its title ("თავი I. ბოცვრის სოროში"). Paragraphs
     before the first chapter (a title page, a dedication) become an opening
     section named `default_title`. Scene breaks right after a heading are
-    dropped.
+    dropped. Each chapter gets its level in the table of contents (see
+    `_levels`); an act right before its first scene is an empty chapter.
     """
     headings = [p for p in paragraphs if p.kind == ParagraphKind.HEADING]
     level = _chapter_size(headings)
-    marked = {norm(t) for t in bookmarked}
+    marked = {norm(t): lv for t, lv in (bookmark_levels or {}).items()}
     notes: list[Note] = []
 
     def starts_chapter(p: Paragraph) -> bool:
@@ -64,22 +124,32 @@ def split_chapters(
         return by_size or by_text
 
     chapters: list[Chapter] = []
+    keys: list[_Key] = []  # how deep each chapter sits, from bookmarks and title words
     front: list[Paragraph] = []
     for p in paragraphs:
         text = " ".join(plain(p.text).split())
         current = chapters[-1].paragraphs if chapters else front
+        if p.kind == ParagraphKind.HEADING and chapters and not current:
+            # The rest of a bookmarked title printed on two lines: "რომეო" /
+            # "და ჯულიეტა" for the bookmark "რომეო და ჯულიეტა".
+            joined = norm(f"{chapters[-1].title} {text}")
+            if any(t == joined or t.startswith(joined + " ") for t in marked):
+                chapters[-1].title = f"{chapters[-1].title} {text}"
+                keys[-1] = _Key(marked.get(joined, keys[-1].bookmark), keys[-1].rank)
+                continue
         subtitle = (
-            p.kind == ParagraphKind.HEADING and chapters and not current and not is_chapter_text(text)
+            p.kind == ParagraphKind.HEADING
+            and chapters
+            and not current
+            and not is_chapter_text(text)
+            and norm(text) not in marked
         )
         if subtitle:
             chapters[-1].title = f"{chapters[-1].title.rstrip('.')}. {text}"
             continue
         if starts_chapter(p):
-            if chapters and not current:
-                # An act right before its first scene: one chapter, both titles.
-                chapters[-1].title = f"{chapters[-1].title.rstrip('.')}. {text}"
-            else:
-                chapters.append(Chapter(title=text))
+            chapters.append(Chapter(title=text))
+            keys.append(_Key(marked.get(norm(text)), _rank(text)))
             continue
         if p.kind == ParagraphKind.SCENE_BREAK and not current:
             continue  # nothing to separate yet
@@ -100,8 +170,11 @@ def split_chapters(
                 note(paragraphs[0].page, NoteKind.HEADING, "chapters.none", default_title)
             )
         chapters = [Chapter(title=default_title, paragraphs=front)]
-    elif front:
-        chapters.insert(0, Chapter(title=default_title, paragraphs=front))
+    else:
+        for chapter, lv in zip(chapters, _levels(keys)):
+            chapter.level = lv
+        if front:
+            chapters.insert(0, Chapter(title=default_title, paragraphs=front))
 
     attach_footnotes(chapters, footnotes or [])
     return chapters, notes

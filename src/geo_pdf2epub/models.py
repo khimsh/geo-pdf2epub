@@ -176,6 +176,10 @@ class Chapter:
     title: str
     paragraphs: list[Paragraph] = field(default_factory=list)
     footnotes: list[Footnote] = field(default_factory=list)
+    # 1 = top of the table of contents; a play's acts are 2 and scenes 3.
+    # A chapter with no paragraphs (an act right before its first scene)
+    # gets no file of its own.
+    level: int = 1
 
 
 class NoteKind(StrEnum):

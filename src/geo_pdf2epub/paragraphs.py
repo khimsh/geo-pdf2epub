@@ -421,6 +421,7 @@ def build_paragraphs(
             and prev is not None
             and paras[-1].kind == ParagraphKind.HEADING
             and not is_chapter_text(paras[-1].text)  # "თავი I", then its subtitle
+            and not is_chapter_text(bare)  # a title, then "მოქმედება პირველი"
             and not new_page
             and abs(line.font_size - prev.font_size) < 0.5
             and line.y0 - prev.y0 <= 2 * line.font_size

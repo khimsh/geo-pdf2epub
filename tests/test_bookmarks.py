@@ -53,7 +53,7 @@ def test_title_lines_are_found_on_their_pages() -> None:
              row(2, 37, "ტექსტი")]
     marks = [Bookmark(1, "პირველი ნაწილის დასაწყისი", 1), Bookmark(1, "აქ არ არის", 2)]
     found, notes = find_title_lines(lines, marks)
-    assert found == {1}  # wrapped title: its first line
+    assert set(found) == {1}  # wrapped title: its first line
     assert [n.context for n in notes] == ["აქ არ არის"]
 
 

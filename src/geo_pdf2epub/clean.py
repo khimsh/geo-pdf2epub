@@ -46,6 +46,31 @@ def _page_offset(lines: list[RawLine], edges: list[tuple[str, list[int]]]) -> in
     return offset if count >= MIN_REPEATS else None
 
 
+# A running header repeats on pages this close together (every page, or
+# every other one for left/right headers), and on at least this share of
+# the pages from its first to its last.
+NEAR_PAGES = 2
+HEADER_DENSITY = 0.4
+# In books longer than this, three pages are too few to tell: five.
+LONG_BOOK_PAGES = 50
+MIN_REPEATS_LONG = 5
+
+
+def _runs_on(pages: list[int], least: int = MIN_REPEATS) -> bool:
+    """Repeats like a running header: on MIN_REPEATS pages close together,
+    and on most pages of its stretch (half of them for left/right headers).
+
+    Text repeated far apart is something else: each play's "მოქმედება
+    პირველი" at the top of a page, hundreds of pages apart, is a title;
+    "ჰამლეტ:" opening 19 of Hamlet's 180 pages is a speaker.
+    """
+    if len(pages) < least:
+        return False
+    near = sum(1 for a, b in zip(pages, pages[1:]) if b - a <= NEAR_PAGES)
+    span = pages[-1] - pages[0] + 1
+    return near >= least - 1 and len(pages) >= HEADER_DENSITY * span
+
+
 def body_font_size(lines: list[RawLine]) -> float:
     sizes: Counter[float] = Counter()
     for line in lines:
@@ -72,7 +97,8 @@ def remove_page_furniture(lines: list[RawLine]) -> tuple[list[RawLine], list[Not
     """Drop blank lines, page numbers and running headers/footers.
 
     A running header/footer is a line near the top or bottom edge whose text
-    (ignoring digits) repeats at about the same height on MIN_REPEATS+ pages.
+    (ignoring digits) repeats at about the same height on MIN_REPEATS+ pages
+    close together (`_runs_on`).
     Each removed header/footer text and the page numbers get one summary
     Note, so the report shows what was dropped.
     """
@@ -84,6 +110,7 @@ def remove_page_furniture(lines: list[RawLine]) -> tuple[list[RawLine], list[Not
     pages: dict[int, list[int]] = defaultdict(list)
     for i, line in enumerate(lines):
         pages[line.page].append(i)
+    least = MIN_REPEATS_LONG if len(pages) > LONG_BOOK_PAGES else MIN_REPEATS
     # Per page: indices from the top edge inward, and from the bottom edge inward.
     edges: list[tuple[str, list[int]]] = []
     for idxs in pages.values():
@@ -106,7 +133,7 @@ def remove_page_furniture(lines: list[RawLine]) -> tuple[list[RawLine], list[Not
             continue
         y = median(lines[i].y0 for i in idxs)
         at_y = [i for i in idxs if abs(lines[i].y0 - y) <= Y_TOLERANCE]
-        if len({lines[i].page for i in at_y}) >= MIN_REPEATS:
+        if _runs_on(sorted({lines[i].page for i in at_y}), least):
             for i in at_y:
                 furniture[i] = gkey
 
