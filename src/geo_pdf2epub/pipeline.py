@@ -38,7 +38,9 @@ def convert(
     "Author - Title").
     """
     lines = extract.extract_lines(pdf_bytes)
-    if cover_page is not None:
+    if cover_page is not None and _is_cover(lines, cover_page):
+        # A cover's text (title, author, publisher) is in the picture; a
+        # first page that starts the book keeps its text and is still shown.
         lines = [line for line in lines if line.page != cover_page]
     pictures = extract.extract_images(pdf_bytes) if images else []
     return convert_lines(
@@ -58,6 +60,14 @@ def convert(
             else None
         ),
     )
+
+
+# A page with more text than this is part of the book, not just a cover.
+COVER_MAX_CHARS = 400
+
+
+def _is_cover(lines: list[RawLine], page: int) -> bool:
+    return sum(len(ln.text.strip()) for ln in lines if ln.page == page) <= COVER_MAX_CHARS
 
 
 def convert_lines(

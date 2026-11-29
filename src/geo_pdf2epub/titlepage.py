@@ -5,7 +5,8 @@ and what's left is credit lines and a publisher's logo in odd places. The
 EPUB gets a generated title page instead (epub.py renders it), and the
 PDF's title page is dropped when it holds nothing else: only the title,
 the author, credit lines and pictures. A dedication or an epigraph on
-the first pages is kept.
+the first pages is kept. When the story starts on the title page, only
+the title, author and credits at the very start of the book go.
 """
 
 from __future__ import annotations
@@ -44,15 +45,19 @@ def drop_pdf_title_page(
         if any(known(p) for p in paras)
         and all(known(p) or p.kind in (ParagraphKind.IMAGE, ParagraphKind.SCENE_BREAK) for p in paras)
     }
-    if not title_pages:
-        return chapters, []
     kept = [p for p in first.paragraphs if p.page not in title_pages]
+    lead = 0  # title, author and credits opening the book (on a shared page)
+    while lead < len(kept) and kept[lead].page < start + WITHIN_PAGES and known(kept[lead]):
+        lead += 1
+    kept = kept[lead:]
+    if not title_pages and not lead:
+        return chapters, []
     while kept and kept[0].kind == ParagraphKind.SCENE_BREAK:
         kept.pop(0)
     dropped = len(first.paragraphs) - len(kept)
     notes = [
         Note(
-            page=min(title_pages),
+            page=min(title_pages) if title_pages else start,
             kind=NoteKind.METADATA,
             context=f"{dropped} paragraph(s)",
             decision="PDF title page replaced by a generated one (--no-title-page keeps it)",

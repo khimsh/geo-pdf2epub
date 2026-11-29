@@ -41,9 +41,16 @@ def test_emptied_opening_section_is_removed() -> None:
     assert [ch.title for ch in chapters] == ["თავი I"]
 
 
-def test_page_with_other_text_is_kept() -> None:
-    # The title page and the story share the page: nothing is dropped.
+def test_page_with_other_text_keeps_the_text() -> None:
+    # The title page and the story share the page: only the title goes.
     first = opening(("სიკვდილი კრედიტით", H, 0), ("ერთგული და უღალატო მეგობარი.", T, 0))
+    chapters, _ = drop_pdf_title_page([first], CELINE)
+    assert [p.text for p in chapters[0].paragraphs] == ["ერთგული და უღალატო მეგობარი."]
+
+
+def test_title_later_in_the_opening_is_kept() -> None:
+    # Céline: the title again after the dedication, as a half-title: it stays.
+    first = opening(("ეძღვნება ლუსიენ დეკავს", T, 2), ("სიკვდილი კრედიტით", H, 2))
     chapters, notes = drop_pdf_title_page([first], CELINE)
     assert chapters == [first] and notes == []
 
@@ -70,3 +77,17 @@ def test_title_page_comes_first_and_stays_out_of_the_toc() -> None:
     spine = [ln.strip() for ln in opf.splitlines() if "<itemref" in ln]
     assert spine[:2] == ['<itemref idref="titlepage"/>', '<itemref idref="nav"/>']
     assert "title.xhtml" not in nav
+
+
+def test_title_and_author_go_when_the_story_starts_on_the_title_page() -> None:
+    # Cortázar: title, author, dedication and the first paragraphs on page 1.
+    meta = Metadata(title="კატების ორიენტაცია", author="ხულიო კორტასარი")
+    first = Chapter("კატების ორიენტაცია", [
+        Paragraph("ხულიო კორტასარი", 0, H),
+        Paragraph("კატების ორიენტაცია", 0, H),
+        Paragraph("ხუან სორიანოს", 0),
+        Paragraph("როცა ალანა და ოსირისი მიმზერენ...", 0),
+    ])
+    chapters, notes = drop_pdf_title_page([first], meta)
+    assert [p.text for p in chapters[0].paragraphs] == ["ხუან სორიანოს", "როცა ალანა და ოსირისი მიმზერენ..."]
+    assert len(notes) == 1

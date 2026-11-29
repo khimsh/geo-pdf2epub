@@ -187,3 +187,47 @@ def test_wrapped_heading_stays_one_heading() -> None:
     paras, _ = build_paragraphs(page.lines)
     assert kinds_texts(paras)[0] == ("heading", "თავი პირველი")
     assert paras[0].font_size == 18
+
+
+# --- indents typed as spaces, and gaps that aren't scene breaks -------------
+
+
+def test_indent_typed_as_spaces_starts_a_paragraph() -> None:
+    # Cortázar: every line's box starts at the margin; the indent is spaces.
+    page = (
+        Page()
+        .add("    როცა ალანა და ოსირისი მიმზერენ, მათ თვალებში")
+        .add("სიცრუეს ვერ ვამჩნევ და ეს მუდმივი")
+        .add("ურთიერთკავშირია.", short=True)
+        .add("    უცნაურია: დიდი ხანია ხელი ავიღე სურვილზე,")
+        .add("მაგრამ ვერ ვგრძნობ.", short=True)
+    )
+    assert [t for _, t in kinds_texts(build_paragraphs(page.lines)[0])] == [
+        "როცა ალანა და ოსირისი მიმზერენ, მათ თვალებში სიცრუეს ვერ ვამჩნევ და ეს მუდმივი ურთიერთკავშირია.",
+        "უცნაურია: დიდი ხანია ხელი ავიღე სურვილზე, მაგრამ ვერ ვგრძნობ.",
+    ]
+
+
+def test_wide_gap_in_mid_sentence_is_ignored() -> None:
+    page = (
+        Page()
+        .add("ერთი სცენა", indent=True)
+        .add("იქ სხვა სამეფოა, იქ სხვა ალანა")
+        .add("სუნთქავს.", gap=1.7, short=True)
+    )
+    assert kinds_texts(build_paragraphs(page.lines)[0]) == [
+        ("text", "ერთი სცენა იქ სხვა სამეფოა, იქ სხვა ალანა სუნთქავს."),
+    ]
+
+
+def test_wide_gap_after_a_colon_starts_a_paragraph_not_a_scene() -> None:
+    page = (
+        Page()
+        .add("ტყუილმა კუმ ამოიოხრა და", indent=True)
+        .add("სიმღერა დაიწყო:", short=True)
+        .add("აი, მსუყე, მწვანე, მშვენიერი წვენი.", gap=2.0, short=True)
+    )
+    assert kinds_texts(build_paragraphs(page.lines)[0]) == [
+        ("text", "ტყუილმა კუმ ამოიოხრა და სიმღერა დაიწყო:"),
+        ("text", "აი, მსუყე, მწვანე, მშვენიერი წვენი."),
+    ]

@@ -198,3 +198,8 @@ def test_epub_metadata() -> None:
     assert '<meta refines="#illustrator" property="role" scheme="marc:relators">ill</meta>' in opf
     assert "<dc:publisher>მკითხველთა ლიგა</dc:publisher>" in opf
     assert "<dc:date>2025</dc:date>" in opf
+
+
+def test_email_in_the_pdf_author_field_is_not_a_digitizer() -> None:
+    meta, _ = resolve(body_page(0), Metadata(), "ავტორი - წიგნი", pdf_author="someone@example.com")
+    assert meta.digitizer is None

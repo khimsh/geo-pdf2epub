@@ -71,8 +71,14 @@ def verse_runs(
     spacing: float,
     is_body: Callable[[RawLine], bool],
     is_dialogue: Callable[[str], bool],
+    ended: Callable[[int], bool] = lambda i: True,
 ) -> list[list[int]]:
-    """Index runs of `lines` that are body-size poems (see module docstring)."""
+    """Index runs of `lines` that are body-size poems (see module docstring).
+
+    `ended(i)` says line i was ended on purpose, not wrapped. In ragged-right
+    text every line stops short of the margin, so a poem's lines (all but
+    its last) must also be ended on purpose.
+    """
 
     def candidate(ln: RawLine) -> bool:
         text = plain(ln.text).strip()
@@ -93,7 +99,7 @@ def verse_runs(
         # (dialogue, a quote); poems don't end on a colon.
         while current and _ends_with_colon(lines[current[-1]].text):
             current.pop()
-        if len(current) >= MIN_LINES:
+        if len(current) >= MIN_LINES and all(ended(i) for i in current[:-1]):
             opens = sum(open_ending(lines[i].text) for i in current)
             if opens >= MIN_OPEN_ENDINGS * len(current):
                 runs.append(list(current))

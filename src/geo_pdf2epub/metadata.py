@@ -258,7 +258,8 @@ def resolve(
 
     for role, credit in find_credits(lines).items():
         fill(role, credit.name, f"page {credit.page + 1} ('{credit.line}')", at=credit.page)
-    if pdf_author and _norm(pdf_author) != _norm(meta.author or ""):
+    # An email address isn't a name to print in a book, and is personal.
+    if pdf_author and "@" not in pdf_author and _norm(pdf_author) != _norm(meta.author or ""):
         fill("digitizer", pdf_author.strip(), "the PDF's Author field (check: usually who made the file)")
 
     if found := find_isbn(lines):

@@ -33,12 +33,27 @@ SHORT_LINE = 0.1
 SCENE_GAP = 1.5
 # Font sizes this much larger than the body text are headings.
 HEADING_SIZE = 1.5
+# Justified text: of the lines ending in the right quarter of the width, at
+# least this share end at the margin (justified books measure 0.86-0.98,
+# ragged-right text about 0.25).
+JUSTIFIED = 0.6
+# Spacing between paragraphs: a gap this many line spacings or more that
+# at least this share of line gaps have (one per paragraph). Books without
+# it have well under 3% such gaps (chapter starts, stanzas, scene breaks).
+PARAGRAPH_GAP_MIN = 1.15
+PARAGRAPH_GAP_SHARE = 0.05
+PARAGRAPH_GAP_COUNT = 10  # and at least this many
 # Chapter titles in bold or this much larger than the body (see chapter_titles).
 TITLE_SIZE = 0.5
 # Font sizes this much smaller are epigraphs and quotes (see quotes.py).
 QUOTE_SIZE = 0.5
 
 _DIALOGUE = re.compile(r"[–—]")
+# A paragraph indent typed as spaces (or a tab) at the start of the line.
+_SPACE_INDENT = re.compile(r"(?:\s{2,}|\t)\S")
+# A line ending a sentence, or introducing what follows (a song, a letter).
+_SENTENCE_END = re.compile(r"[.!?…»“”\")]\W*$")
+_INTRO_END = re.compile(r":\W*$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +64,9 @@ class Layout:
     right: float
     spacing: float
     body_size: float
+    justified: bool = True
+    edge: float = 0.0  # where the longest lines end (ragged text); 0: `right`
+    paragraph_gap: float | None = None  # extra space between paragraphs, if any
 
     @classmethod
     def of(cls, lines: list[RawLine]) -> Layout:
@@ -66,9 +84,66 @@ class Layout:
             if a.page == b.page and b.y0 > a.y0
         ]
         spacing = median(gaps) if gaps else body_size * 1.4
-        return cls(left=left, right=right, spacing=spacing, body_size=body_size)
+        width = right - left
+        edge = x1s[int(len(x1s) * 0.98)]
+        near = [x for x in x1s if x >= edge - 0.25 * width]
+        justified = sum(x >= edge - 0.02 * width for x in near) >= JUSTIFIED * len(near)
+        wide = Counter(
+            round(g / spacing, 1) for g in gaps if PARAGRAPH_GAP_MIN * spacing <= g < 3 * spacing
+        )
+        paragraph_gap = None
+        count = sum(wide.values())
+        if count >= max(PARAGRAPH_GAP_COUNT, PARAGRAPH_GAP_SHARE * len(gaps)):
+            paragraph_gap = wide.most_common(1)[0][0] * spacing
+        return cls(
+            left=left,
+            right=right,
+            spacing=spacing,
+            body_size=body_size,
+            justified=justified,
+            edge=edge,
+            paragraph_gap=paragraph_gap,
+        )
+
+    @property
+    def scene_gap(self) -> float:
+        """A gap above this (from line top to line top) is a scene break."""
+        if self.paragraph_gap is None:
+            return SCENE_GAP * self.spacing
+        return self.paragraph_gap + 0.75 * self.spacing
+
+    def paragraph_break(self, prev: RawLine, line: RawLine) -> bool:
+        """`prev` ends its paragraph, judged by where it ends.
+
+        Justified text: it stops short of the right margin. Ragged-right
+        text, where every line stops short somewhere: the next line's first
+        word would have fit after it, so the line was ended on purpose, not
+        wrapped. Word widths are estimated from `prev`'s average letter
+        width, so the word must fit with a letter to spare. A line ending
+        in a hyphen always continues.
+        """
+        if plain(prev.text).rstrip().endswith(HYPHENS):
+            return False
+        if self.justified:
+            return self.short(prev)
+        prev_text = plain(prev.text).strip()
+        words = plain(line.text).split()
+        if not prev_text or not words:
+            return False
+        # Spaces and punctuation are narrower than letters: count them half.
+        narrow = sum(1 for c in prev_text if not c.isalnum())
+        letter = prev.width / (len(prev_text) - narrow / 2)
+        room = (self.edge or self.right) - prev.x1
+        return (len(words[0]) + 1) * letter <= room - letter  # a letter to spare
 
     def indented(self, line: RawLine) -> bool:
+        """Starts a little right of the margin, or with typed spaces.
+
+        Some Word files indent paragraphs with spaces instead of a first-line
+        indent: the line's box starts at the margin, its text with spaces.
+        """
+        if _SPACE_INDENT.match(plain(line.text)):
+            return True
         return INDENT_MIN < line.x0 - self.left <= INDENT_MAX
 
     def short(self, line: RawLine) -> bool:
@@ -170,6 +245,10 @@ def build_paragraphs(
                 not layout.small(ln) and not layout.heading(ln) and id(ln) not in title_lines
             ),
             is_dialogue=lambda t: _DIALOGUE.match(t) is not None,
+            ended=lambda i: (
+                layout.justified
+                or (i + 1 < len(lines) and layout.paragraph_break(lines[i], lines[i + 1]))
+            ),
         )
     ):
         for i in run:
@@ -251,12 +330,18 @@ def build_paragraphs(
             continue
 
         new_page = prev is not None and line.page != prev.page
-        gap = (
-            prev is not None
-            and not new_page
-            and line.y0 - prev.y0 > SCENE_GAP * layout.spacing
+        step = line.y0 - prev.y0 if prev is not None and not new_page else 0.0
+        # A wide gap starts a paragraph, and is a scene break after a sentence.
+        # After a colon ("ეს სიმღერა დაიწყო:") it sets off what follows; in
+        # mid-sentence it's a layout glitch and means nothing.
+        ending = plain(prev.text) if prev is not None else ""
+        wide = step > layout.scene_gap
+        scene = wide and _SENTENCE_END.search(ending) is not None
+        gap = scene or (wide and _INTRO_END.search(ending) is not None)
+        spaced = (  # the extra space some books put between paragraphs
+            layout.paragraph_gap is not None and step >= layout.paragraph_gap - 0.25 * layout.spacing
         )
-        if gap and kind == ParagraphKind.TEXT and paras and paras[-1].kind == ParagraphKind.TEXT:
+        if scene and kind == ParagraphKind.TEXT and paras and paras[-1].kind == ParagraphKind.TEXT:
             scene_break(line)
 
         heading_continues = (
@@ -271,9 +356,12 @@ def build_paragraphs(
         starts_new = not heading_continues and (
             prev is None
             or gap
+            or spaced
             or layout.indented(line)
             or (not uses_indent and _DIALOGUE.match(bare) is not None)
-            or layout.short(prev)
+            # Ragged text with indents: the indent marks paragraphs; line ends,
+            # which only estimate word widths, would only add false breaks.
+            or ((layout.justified or not uses_indent) and layout.paragraph_break(prev, line))
             or abs(line.font_size - prev.font_size) >= 0.5
             or kind != paras[-1].kind
         )
@@ -309,6 +397,16 @@ def build_paragraphs(
 
     if paras and paras[-1].kind == ParagraphKind.SCENE_BREAK:
         paras.pop()
+    if not layout.justified and not uses_indent and layout.paragraph_gap is None and paras:
+        notes.append(
+            Note(
+                page=paras[0].page,
+                kind=NoteKind.OTHER,
+                context="ragged-right text, no indents",
+                decision="paragraph breaks read from line ends; a paragraph whose last line "
+                "is nearly full runs into the next one: check long paragraphs",
+            )
+        )
     if summary := dehyphenator.summary():
         notes.append(summary)
     return paras, notes

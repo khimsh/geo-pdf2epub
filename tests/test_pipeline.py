@@ -126,3 +126,16 @@ def test_cli_lines_json(sample_pdf: bytes, tmp_path: Path) -> None:
     # and the JSON can be converted without the PDF
     result = CliRunner().invoke(app, ["convert", str(out)])
     assert result.exit_code == 0, result.output
+
+
+def test_first_page_with_story_text_is_not_dropped_as_a_cover() -> None:
+    from geo_pdf2epub.models import RawLine
+    from geo_pdf2epub.pipeline import _is_cover
+
+    def row(page: int, text: str) -> RawLine:
+        return RawLine(page=page, text=text, x0=0, y0=0, x1=1, y1=1, font_size=11, font="f")
+
+    cover = [row(0, "ხულიო კორტასარი"), row(0, "კატების ორიენტაცია")]
+    story = [*cover, *(row(0, "როცა ალანა და ოსირისი მიმზერენ, მათ თვალებში") for _ in range(12))]
+    assert _is_cover(cover, 0)
+    assert not _is_cover(story, 0)
