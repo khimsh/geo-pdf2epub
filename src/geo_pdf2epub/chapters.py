@@ -75,7 +75,11 @@ def split_chapters(
             chapters[-1].title = f"{chapters[-1].title.rstrip('.')}. {text}"
             continue
         if starts_chapter(p):
-            chapters.append(Chapter(title=text))
+            if chapters and not current:
+                # An act right before its first scene: one chapter, both titles.
+                chapters[-1].title = f"{chapters[-1].title.rstrip('.')}. {text}"
+            else:
+                chapters.append(Chapter(title=text))
             continue
         if p.kind == ParagraphKind.SCENE_BREAK and not current:
             continue  # nothing to separate yet

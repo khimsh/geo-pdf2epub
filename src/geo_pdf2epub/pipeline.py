@@ -8,7 +8,8 @@ from . import bookmarks as bookmarks_
 from . import chapters, clean, epub, extract, footnotes, metadata, paragraphs, spacing, titlepage
 from . import images as images_
 from .metadata import Metadata
-from .models import Bookmark, Chapter, Note, PageImage, ParagraphKind, RawLine
+from .messages import note
+from .models import Bookmark, Chapter, Note, NoteKind, PageImage, ParagraphKind, RawLine
 
 
 @dataclass(slots=True)
@@ -43,7 +44,7 @@ def convert(
         # first page that starts the book keeps its text and is still shown.
         lines = [line for line in lines if line.page != cover_page]
     pictures = extract.extract_images(pdf_bytes) if images else []
-    return convert_lines(
+    result = convert_lines(
         lines,
         title=title,
         author=author,
@@ -60,6 +61,9 @@ def convert(
             else None
         ),
     )
+    if fonts := extract.legacy_fonts(pdf_bytes):
+        result.notes.insert(0, note(0, NoteKind.OTHER, "legacy.fonts", ", ".join(fonts)))
+    return result
 
 
 # A page with more text than this is part of the book, not just a cover.

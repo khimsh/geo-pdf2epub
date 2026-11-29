@@ -5,9 +5,10 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from statistics import median
 
+from . import plays
 from .hyphens import HYPHENS, Dehyphenator
 from .messages import note
 from .models import (
@@ -57,6 +58,24 @@ _SENTENCE_END = re.compile(r"[.!?…»“”\")]\W*$")
 _INTRO_END = re.compile(r":\W*$")
 
 
+# A gap size shared by this share of line gaps is a candidate line spacing.
+SPACING_SHARE = 0.1
+
+
+def _line_spacing(gaps: list[float]) -> float:
+    """Normal line spacing: the smallest gap that many lines share.
+
+    Usually the median, but in a play of one-line speeches separated by
+    extra space, the space between speeches is the most common gap.
+    """
+    sizes = Counter(round(g) for g in gaps)
+    frequent = [size for size, n in sizes.items() if n >= SPACING_SHARE * len(gaps)]
+    if not frequent:
+        return median(gaps)
+    smallest = min(frequent)
+    return median(g for g in gaps if abs(g - smallest) <= 1)
+
+
 @dataclass(frozen=True, slots=True)
 class Layout:
     """Typical page geometry of the book's body text."""
@@ -84,7 +103,7 @@ class Layout:
             for a, b in zip(body, body[1:])
             if a.page == b.page and b.y0 > a.y0
         ]
-        spacing = median(gaps) if gaps else body_size * 1.4
+        spacing = _line_spacing(gaps) if gaps else body_size * 1.4
         width = right - left
         edge = x1s[int(len(x1s) * 0.98)]
         near = [x for x in x1s if x >= edge - 0.25 * width]
@@ -127,6 +146,11 @@ class Layout:
             return False
         if self.justified:
             return self.short(prev)
+        return self.word_fits(prev, line)
+
+    def word_fits(self, prev: RawLine, line: RawLine) -> bool:
+        """The next line's first word would have fit after `prev`, with a
+        letter to spare: `prev` was ended on purpose, not wrapped."""
         prev_text = plain(prev.text).strip()
         words = plain(line.text).split()
         if not prev_text or not words:
@@ -166,6 +190,45 @@ class Layout:
     def raised(self, line: RawLine) -> bool:
         """Bold or a bit larger than the body, as modest chapter titles are."""
         return line.bold or line.font_size >= self.body_size + TITLE_SIZE
+
+
+# Odd and even pages whose margins differ by more than this are mirrored.
+MIRROR_MIN = 2.0
+MIRROR_LINES = 20  # body lines needed on each side to tell
+
+
+def align_mirrored_margins(lines: list[RawLine]) -> list[RawLine]:
+    """Lines with odd pages shifted onto the even pages' margins.
+
+    Books printed for binding have mirrored margins: the text block sits
+    further right on odd pages. Without aligning, every line on one side
+    looks indented. The shift is the difference of the most common line
+    start on odd and on even pages, and the right edge must move as much:
+    the whole text block shifts, not just where lines start.
+    """
+    if not lines:
+        return lines
+    body = round(Counter(round(ln.font_size, 1) for ln in lines).most_common(1)[0][0], 1)
+    sides: dict[int, list[RawLine]] = {0: [], 1: []}
+    for ln in lines:
+        if abs(ln.font_size - body) < 0.5:
+            sides[ln.page % 2].append(ln)
+    if min(len(sides[0]), len(sides[1])) < MIRROR_LINES:
+        return lines
+
+    def start(side: list[RawLine]) -> float:
+        common = Counter(round(ln.x0) for ln in side).most_common(1)[0][0]
+        return median(ln.x0 for ln in side if abs(ln.x0 - common) <= 1)
+
+    def edge(side: list[RawLine]) -> float:
+        return sorted(ln.x1 for ln in side)[int(len(side) * 0.9)]
+
+    shift = start(sides[0]) - start(sides[1])
+    if abs(shift) <= MIRROR_MIN or abs(shift - (edge(sides[0]) - edge(sides[1]))) > MIRROR_MIN:
+        return lines
+    return [
+        replace(ln, x0=ln.x0 + shift, x1=ln.x1 + shift) if ln.page % 2 else ln for ln in lines
+    ]
 
 
 def chapter_titles(lines: list[RawLine], layout: Layout) -> set[int]:
@@ -219,14 +282,27 @@ def build_paragraphs(
     which uses word counts from the whole book. `chapter_lines` (indexes
     into `lines`, e.g. from bookmarks) are headings whatever they look like.
     """
-    forced = {id(lines[i]) for i in chapter_lines}
-    lines = [line for line in lines if line.text.strip()]
+    keep = [i for i, line in enumerate(lines) if line.text.strip()]
+    wanted = set(chapter_lines)
+    forced = {k for k, i in enumerate(keep) if i in wanted}  # indexes after filtering
+    lines = align_mirrored_margins([lines[i] for i in keep])
     if not lines:
         return [], []
     layout = Layout.of(lines)
     uses_indent = sum(map(layout.indented, lines)) > 0.05 * len(lines)
     dehyphenator = Dehyphenator.from_lines(line.text for line in lines)
-    titles = chapter_titles(lines, layout) | {i for i, ln in enumerate(lines) if id(ln) in forced}
+    titles = chapter_titles(lines, layout) | forced
+
+    play = plays.detect(
+        lines,
+        ended=lambda i: i + 1 >= len(lines) or plays.new_paragraph(lines[i], lines[i + 1], layout),
+    )
+    if play is not None:
+        headings = titles | {i for i, ln in enumerate(lines) if layout.heading(ln)}
+        speeches, play_notes = plays.build(lines, layout, play, dehyphenator, headings)
+        if summary := dehyphenator.summary():
+            play_notes.append(summary)
+        return speeches, play_notes
     title_lines = {id(lines[i]) for i in titles}
 
     paras: list[Paragraph] = []

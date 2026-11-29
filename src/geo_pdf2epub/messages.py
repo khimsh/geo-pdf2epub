@@ -206,6 +206,16 @@ MESSAGES: dict[str, dict[Lang, Template]] = {
         "en": "footnote {label} continues from the previous page: joined",
         "ka": "სქოლიო {label} წინა გვერდიდან გრძელდება: შეერთდა",
     },
+    "legacy.fonts": {
+        "en": "pre-Unicode Georgian font: text translated to Unicode",
+        "ka": "ძველი (Unicode-მდელი) ქართული შრიფტი: ტექსტი Unicode-ში გადავიდა",
+    },
+    "play.detected": {
+        "en": lambda p: f"play: {p['speeches']} speeches by {p['speakers']} speakers, "
+        + ("speaker on a line of its own" if p["style"] == "own" else "speaker opening the speech"),
+        "ka": lambda p: f"პიესა: {p['speeches']} რეპლიკა, {p['speakers']} მოქმედი პირი, "
+        + ("სახელი ცალკე სტრიქონზე" if p["style"] == "own" else "სახელი რეპლიკის დასაწყისში"),
+    },
     "footnote.linked": {
         "en": "linked {n} footnotes to their markers",
         "ka": "{n} სქოლიო დაუკავშირდა თავის ნიშანს",

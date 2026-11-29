@@ -28,6 +28,24 @@ def _furniture_key(text: str) -> str:
     return " ".join(_DIGITS.sub(" ", plain(text)).split()).strip(_TRIM)
 
 
+# Numbers this much larger than the body are chapter numbers, never page numbers.
+LARGER_NUMBER = 1.5
+
+
+def _page_offset(lines: list[RawLine], edges: list[tuple[str, list[int]]]) -> int | None:
+    """Printed page number - page index, if most edge numbers agree on it."""
+    offsets: Counter[int] = Counter()
+    for _, idxs in edges:
+        for i in idxs:
+            text = plain(lines[i].text).strip()
+            if text.isdigit():
+                offsets[int(text) - lines[i].page] += 1
+    if not offsets:
+        return None
+    offset, count = offsets.most_common(1)[0]
+    return offset if count >= MIN_REPEATS else None
+
+
 def body_font_size(lines: list[RawLine]) -> float:
     sizes: Counter[float] = Counter()
     for line in lines:
@@ -35,12 +53,19 @@ def body_font_size(lines: list[RawLine]) -> float:
     return sizes.most_common(1)[0][0]
 
 
-def _is_page_number(line: RawLine, body_size: float) -> bool:
-    # Larger-than-body numbers are chapter headings ("1", "IV"), not page numbers.
-    return (
-        _PAGE_NUMBER.fullmatch(plain(line.text)) is not None
-        and line.font_size <= body_size + 0.5
-    )
+def _is_page_number(line: RawLine, body_size: float, offset: int | None) -> bool:
+    """A page number: a number in body size, or a bit larger when it counts up
+    with the pages (`offset` = printed number - page index, shared by most).
+
+    Clearly larger numbers are chapter headings ("1", "IV"), and so is a
+    slightly larger one that doesn't follow the page count.
+    """
+    text = plain(line.text).strip()
+    if _PAGE_NUMBER.fullmatch(text) is None or line.font_size >= body_size + LARGER_NUMBER:
+        return False
+    if line.font_size <= body_size + 0.5:
+        return True
+    return offset is not None and text.isdigit() and int(text) - line.page == offset
 
 
 def remove_page_furniture(lines: list[RawLine]) -> tuple[list[RawLine], list[Note]]:
@@ -86,13 +111,14 @@ def remove_page_furniture(lines: list[RawLine]) -> tuple[list[RawLine], list[Not
                 furniture[i] = gkey
 
     # Walk inward from each edge, dropping furniture until real text starts.
+    offset = _page_offset(lines, edges)
     drop: set[int] = set()
     page_numbers: list[int] = []
     for _, idxs in edges:
         for i in idxs:
             if i in furniture:
                 drop.add(i)
-            elif _is_page_number(lines[i], body_size):
+            elif _is_page_number(lines[i], body_size, offset):
                 drop.add(i)
                 page_numbers.append(i)
             else:

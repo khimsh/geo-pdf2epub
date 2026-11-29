@@ -18,6 +18,8 @@ from .models import (
     ITALIC_ON,
     SPACED_OFF,
     SPACED_ON,
+    SPEAKER_OFF,
+    SPEAKER_ON,
     STYLE_MARK,
     Chapter,
     PageImage,
@@ -48,6 +50,9 @@ section.titlepage h1 { font-size: 2em; margin: 0 0 2em; }
 section.titlepage p.credit { margin: 0.3em 0; }
 section.titlepage p.publisher { margin-top: 3em; }
 span.spaced { letter-spacing: 0.15em; }
+p.speech { text-indent: 0; margin-top: 0.4em; }
+b.speaker { font-weight: bold; }
+p.stage { text-indent: 0; font-style: italic; margin: 0.6em 0 0.6em 1.5em; }
 figure.image { margin: 1em 0; text-align: center; page-break-inside: avoid; break-inside: avoid; }
 figure.image img { max-width: 100%; max-height: 95vh; height: auto; object-fit: contain; }
 """
@@ -60,6 +65,10 @@ figure.image img { max-width: 100%; max-height: 95vh; height: auto; object-fit: 
 PART_BYTES = 150_000
 # Prefer cutting at a scene break; past this many bytes, cut at any paragraph.
 PART_BYTES_MAX = 220_000
+
+
+# Where a long chapter may be cut when no scene break comes.
+_CUTTABLE = (ParagraphKind.TEXT, ParagraphKind.SPEECH, ParagraphKind.STAGE)
 
 
 def split_parts(chapter: Chapter, budget: int = PART_BYTES) -> list[Chapter]:
@@ -80,7 +89,7 @@ def split_parts(chapter: Chapter, budget: int = PART_BYTES) -> list[Chapter]:
         )
         if can_cut and (
             (size >= budget and p.kind == ParagraphKind.SCENE_BREAK)
-            or (size >= hard and p.kind == ParagraphKind.TEXT)
+            or (size >= hard and p.kind in _CUTTABLE)
         ):
             parts.append(Chapter(title=chapter.title))
             size = 0
@@ -219,8 +228,19 @@ _MARKERS = {
     ITALIC_OFF: ("i", False),
     SPACED_ON: ("span", True),
     SPACED_OFF: ("span", False),
+    SPEAKER_ON: ("speaker", True),
+    SPEAKER_OFF: ("speaker", False),
 }
-_OPEN = {"b": "<b>", "i": "<i>", "span": '<span class="spaced">'}
+_OPEN = {"b": "<b>", "i": "<i>", "span": '<span class="spaced">', "speaker": '<b class="speaker">'}
+_CLOSE = {"b": "</b>", "i": "</i>", "span": "</span>", "speaker": "</b>"}
+
+
+_PARENS = re.compile(r"\([^()]*\)")
+
+
+def _italic_parens(text: str) -> str:
+    """Stage directions inside a speech, "(ჩუმად)", in italics."""
+    return _PARENS.sub(lambda m: f"{ITALIC_ON}{m.group()}{ITALIC_OFF}", text)
 
 
 def _styled(text: str, render: Callable[[str], str]) -> str:
@@ -241,11 +261,11 @@ def _styled(text: str, render: Callable[[str], str]) -> str:
         elif piece:
             tags = tuple(t for t in _OPEN if want[t])
             if tags != open_ and piece.strip():  # spaces don't split a run
-                out.extend(f"</{t}>" for t in reversed(open_))
+                out.extend(_CLOSE[t] for t in reversed(open_))
                 out.extend(_OPEN[t] for t in tags)
                 open_ = tags
             out.append(render(piece))
-    out.extend(f"</{t}>" for t in reversed(open_))
+    out.extend(_CLOSE[t] for t in reversed(open_))
     return "".join(out)
 
 
@@ -312,6 +332,11 @@ def _chapter_html(
                     f'<figure class="image"><img src="{escape(paragraph.text)}" alt="" '
                     f'style="width: {width}%"/></figure>'
                 )
+            case ParagraphKind.SPEECH:
+                lines = "<br/>".join(inline(_italic_parens(ln)) for ln in paragraph.text.split("\n"))
+                parts.append(f'<p class="speech">{lines}</p>')
+            case ParagraphKind.STAGE:
+                parts.append(f'<p class="stage">{inline(paragraph.text)}</p>')
             case ParagraphKind.TEXT:
                 parts.append(f"<p>{inline(paragraph.text)}</p>")
     if in_quote:

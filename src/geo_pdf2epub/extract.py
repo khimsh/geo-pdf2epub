@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import replace
 from typing import Any
 
 import pymupdf
 
-from .models import BOLD_OFF, BOLD_ON, ITALIC_OFF, ITALIC_ON, Bookmark, PageImage, RawLine
+from . import legacy
+from .models import BOLD_OFF, BOLD_ON, ITALIC_OFF, ITALIC_ON, Bookmark, PageImage, RawLine, plain
 
 # PyMuPDF span flag bits
 _FLAG_ITALIC = 1 << 1
@@ -76,7 +78,37 @@ def _page_lines(page: pymupdf.Page, index: int) -> list[RawLine]:
             raw = _make_line({"bbox": line["bbox"], "spans": spans}, index)
             if raw is not None:
                 result.append(raw)
-    return merge_split_lines(result)
+    return merge_split_lines(drop_overprints(result))
+
+
+# Lines this close (points) with the same text are one line printed twice.
+_OVERPRINT = 1.5
+
+
+def drop_overprints(lines: list[RawLine]) -> list[RawLine]:
+    """One line for text printed several times on the same spot.
+
+    Old typesetting faked bold by printing a line again slightly offset
+    ("„შვიდი მნათობი“" five times over). The copies are dropped and the
+    line is marked bold.
+    """
+    out: list[RawLine] = []
+    for line in lines:
+        twin = next(
+            (
+                k
+                for k in range(len(out) - 1, max(-1, len(out) - 8), -1)
+                if plain(out[k].text) == plain(line.text)
+                and abs(out[k].y0 - line.y0) <= _OVERPRINT
+                and abs(out[k].x0 - line.x0) <= _OVERPRINT
+            ),
+            None,
+        )
+        if twin is None:
+            out.append(line)
+        elif not out[twin].bold:
+            out[twin] = replace(out[twin], text=f"{BOLD_ON}{out[twin].text}{BOLD_OFF}", bold=True)
+    return out
 
 
 def merge_split_lines(lines: list[RawLine]) -> list[RawLine]:
@@ -128,8 +160,9 @@ def split_slanted(span: dict[str, Any], upright: bool = True) -> list[dict[str, 
     Each part gets "text" and a "slanted" flag; spaces join the run they're in.
     """
     parts: list[dict[str, Any]] = []
+    table = legacy.table_for(span["font"]) or {}  # pre-Unicode Georgian font
     for char in span["chars"]:
-        c: str = char["c"]
+        c: str = table.get(char["c"], char["c"])
         slanted = upright and not c.isspace() and char_slant(char, span) >= _MIN_SLANT
         if parts and (c.isspace() or parts[-1]["slanted"] == slanted):
             parts[-1]["text"] += c
@@ -282,6 +315,18 @@ def _image_bytes(doc: pymupdf.Document, xref: int) -> tuple[bytes, str] | None:
         return pix.tobytes("jpeg", jpg_quality=90), "jpg"
     except Exception:  # MuPDF's errors aren't RuntimeErrors
         return None  # damaged or unsupported picture: leave it out
+
+
+def legacy_fonts(pdf_bytes: bytes) -> list[str]:
+    """Names of pre-Unicode Georgian fonts used in the PDF (see legacy.py)."""
+    names: set[str] = set()
+    with open_pdf(pdf_bytes) as doc:
+        for page in doc:
+            for font in page.get_fonts():
+                name = font[3].split("+", 1)[-1]
+                if legacy.table_for(name):
+                    names.add(name)
+    return sorted(names)
 
 
 def pdf_bookmarks(pdf_bytes: bytes) -> list[Bookmark]:

@@ -52,6 +52,10 @@ class ParagraphKind(StrEnum):
     POEM = "poem"
     # A picture; the text is its file name in the EPUB (PageImage.name).
     IMAGE = "image"
+    # Plays (plays.py): a speech, its speaker marked with SPEAKER_ON/OFF and
+    # verse lines split by "\n"; and a stage direction.
+    SPEECH = "speech"
+    STAGE = "stage"
 
     @property
     def quoted(self) -> bool:
@@ -133,7 +137,9 @@ def footnote_ref(footnote_id: int) -> str:
 BOLD_ON, BOLD_OFF, ITALIC_ON, ITALIC_OFF = "\ue010", "\ue011", "\ue012", "\ue013"
 # Letter-spaced emphasis, rejoined into words (spacing.py).
 SPACED_ON, SPACED_OFF = "\ue014", "\ue015"
-STYLE_CHARS = "\ue010-\ue015"  # for regex character classes
+# A speaker's name opening a speech in a play (plays.py).
+SPEAKER_ON, SPEAKER_OFF = "\ue016", "\ue017"
+STYLE_CHARS = "\ue010-\ue017"  # for regex character classes
 STYLE_MARK = re.compile(f"[{STYLE_CHARS}]")
 
 
@@ -150,9 +156,13 @@ def is_scene_mark(text: str) -> bool:
     return SCENE_MARK.fullmatch(plain(text)) is not None and bool(text.strip())
 
 
-# "თავი I", "თავი 12", "თავი პირველი", "ნაწილი მეორე", "I", "12", "ეპილოგი".
+# "თავი I", "თავი 12", "თავი პირველი", "ნაწილი მეორე", "I", "12", "ეპილოგი";
+# in plays "მოქმედება პირველი", "სურათი II", and the ordinal first:
+# "პირველი სურათი", "მეორე მოქმედება".
+_PART_WORDS = r"(?:თავი|ნაწილი|წიგნი|მოქმედება|სურათი|სცენა|აქტი)"
 CHAPTER_TEXT = re.compile(
-    r"(?:(?:თავი|ნაწილი|წიგნი)\s+\S+.*|[IVXLC]+\.?|\d{1,3}\.?|პროლოგი|ეპილოგი)",
+    rf"(?:{_PART_WORDS}(?:\s+\S+.*|[IVXLC]+\.?|\d+\.?)|(?:პირველი|მე\S+ე)\s+{_PART_WORDS}"
+    r"|[IVXLC]+\.?|\d{1,3}\.?|პროლოგი\S*|ეპილოგი\S*)",
     re.IGNORECASE,
 )
 
