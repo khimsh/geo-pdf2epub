@@ -1,5 +1,7 @@
 # geo-pdf2epub
 
+[![CI](https://github.com/khimsh/geo-pdf2epub/actions/workflows/ci.yml/badge.svg)](https://github.com/khimsh/geo-pdf2epub/actions/workflows/ci.yml)
+
 ქართული PDF წიგნების გადაყვანა სუფთა EPUB ფორმატში.
 
 PDF ქაღალდისთვისაა აწყობილი: ყოველი სტრიქონი ცალკეა, სიტყვები დეფისით
@@ -116,6 +118,9 @@ uv run mypy       # ტიპების შემოწმება
   `apt install fonts-noto-core fonts-dejavu-core`).
 - თუ `epubcheck` დაყენებულია (`brew install epubcheck`), ტესტები შედეგის
   ვალიდურობასაც ამოწმებს.
+- GitHub-ზე ყოველი push-ისა და pull request-ის დროს ტესტები და ტიპების
+  შემოწმება ავტომატურად ეშვება (`.github/workflows/ci.yml`), შრიფტითა და
+  EPUBCheck-ით.
 - PDF, EPUB ფაილები და `samples/` საქაღალდე git-ში არ ინახება. საავტორო
   უფლებით დაცული წიგნები რეპოზიტორიაში არ დაამატოთ.
 - კოდის შეცვლის შემდეგ `samples/`-ში არსებული წიგნები გადაამოწმეთ:
