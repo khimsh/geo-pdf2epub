@@ -8,7 +8,16 @@ from dataclasses import dataclass
 from statistics import median
 
 from .hyphens import HYPHENS, Dehyphenator
-from .models import Note, NoteKind, Paragraph, ParagraphKind, RawLine, is_scene_mark, plain
+from .models import (
+    Note,
+    NoteKind,
+    Paragraph,
+    ParagraphKind,
+    RawLine,
+    is_chapter_text,
+    is_scene_mark,
+    plain,
+)
 from .quotes import quote_paragraphs
 from .verse import attribution_after, verse_runs
 
@@ -23,6 +32,8 @@ SHORT_LINE = 0.1
 SCENE_GAP = 1.5
 # Font sizes this much larger than the body text are headings.
 HEADING_SIZE = 1.5
+# Chapter titles in bold or this much larger than the body (see chapter_titles).
+TITLE_SIZE = 0.5
 # Font sizes this much smaller are epigraphs and quotes (see quotes.py).
 QUOTE_SIZE = 0.5
 
@@ -75,6 +86,40 @@ class Layout:
     def small(self, line: RawLine) -> bool:
         return line.font_size <= self.body_size - QUOTE_SIZE
 
+    def raised(self, line: RawLine) -> bool:
+        """Bold or a bit larger than the body, as modest chapter titles are."""
+        return line.bold or line.font_size >= self.body_size + TITLE_SIZE
+
+
+def chapter_titles(lines: list[RawLine], layout: Layout) -> set[int]:
+    """Indexes of chapter titles set close to body size, and their subtitles.
+
+    Large headings are found by size alone. A title like "თავი I" in bold
+    or slightly larger type counts when it's short and opens a block (first
+    on its page, or after a gap); a short raised line right under it is its
+    subtitle ("ბოცვრის სოროში").
+    """
+    found: set[int] = set()
+    for i, line in enumerate(lines):
+        if layout.heading(line) or not layout.raised(line) or not layout.short(line):
+            continue
+        prev = lines[i - 1] if i else None
+        opens_block = (
+            prev is None
+            or prev.page != line.page
+            or line.y0 - prev.y0 > SCENE_GAP * layout.spacing
+        )
+        if is_chapter_text(line.text) and opens_block:
+            found.add(i)
+        elif (
+            prev is not None
+            and (i - 1) in found
+            and prev.page == line.page
+            and line.font_size >= layout.body_size + TITLE_SIZE
+        ):
+            found.add(i)
+    return found
+
 
 def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]:
     """Group consecutive lines into paragraphs.
@@ -100,6 +145,8 @@ def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]
     layout = Layout.of(lines)
     uses_indent = sum(map(layout.indented, lines)) > 0.05 * len(lines)
     dehyphenator = Dehyphenator.from_lines(line.text for line in lines)
+    titles = chapter_titles(lines, layout)
+    title_lines = {id(lines[i]) for i in titles}
 
     paras: list[Paragraph] = []
     notes: list[Note] = []
@@ -114,7 +161,9 @@ def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]
             right=layout.right,
             width=layout.right - layout.left,
             spacing=layout.spacing,
-            is_body=lambda ln: not layout.small(ln) and not layout.heading(ln),
+            is_body=lambda ln: (
+                not layout.small(ln) and not layout.heading(ln) and id(ln) not in title_lines
+            ),
             is_dialogue=lambda t: _DIALOGUE.match(t) is not None,
         )
     ):
@@ -188,7 +237,8 @@ def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]
 
         text = line.text.strip()
         bare = plain(text)  # for matching; `text` keeps the style markers
-        kind = ParagraphKind.HEADING if layout.heading(line) else ParagraphKind.TEXT
+        heading = layout.heading(line) or i in titles
+        kind = ParagraphKind.HEADING if heading else ParagraphKind.TEXT
 
         if is_scene_mark(bare):
             scene_break(line)
@@ -208,6 +258,7 @@ def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]
             kind == ParagraphKind.HEADING
             and prev is not None
             and paras[-1].kind == ParagraphKind.HEADING
+            and not is_chapter_text(paras[-1].text)  # "თავი I", then its subtitle
             and not new_page
             and abs(line.font_size - prev.font_size) < 0.5
             and line.y0 - prev.y0 <= 2 * line.font_size

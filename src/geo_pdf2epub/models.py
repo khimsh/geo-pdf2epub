@@ -138,6 +138,17 @@ def is_scene_mark(text: str) -> bool:
     return SCENE_MARK.fullmatch(plain(text)) is not None and bool(text.strip())
 
 
+# "თავი I", "თავი 12", "თავი პირველი", "ნაწილი მეორე", "I", "12", "ეპილოგი".
+CHAPTER_TEXT = re.compile(
+    r"(?:(?:თავი|ნაწილი|წიგნი)\s+\S+.*|[IVXLC]+\.?|\d{1,3}\.?|პროლოგი|ეპილოგი)",
+    re.IGNORECASE,
+)
+
+
+def is_chapter_text(text: str) -> bool:
+    return CHAPTER_TEXT.fullmatch(plain(text).strip()) is not None
+
+
 @dataclass(slots=True)
 class Chapter:
     title: str

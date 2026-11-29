@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections import Counter
 
 from .models import (
@@ -13,15 +12,9 @@ from .models import (
     Paragraph,
     ParagraphKind,
     footnote_ref,
+    is_chapter_text,
     plain,
 )
-
-# "თავი I", "თავი 12", "თავი პირველი", "ნაწილი მეორე", "I", "12", "ეპილოგი".
-_CHAPTER_TEXT = re.compile(
-    r"(?:(?:თავი|ნაწილი|წიგნი)\s+\S+.*|[IVXLC]+\.?|\d{1,3}\.?|პროლოგი|ეპილოგი)",
-    re.IGNORECASE,
-)
-
 
 def _chapter_size(headings: list[Paragraph]) -> float | None:
     """The heading font size that repeats most: the chapter level.
@@ -43,9 +36,11 @@ def split_chapters(
 
     A HEADING paragraph starts a chapter when it has the chapter font size
     (see `_chapter_size`) or chapter-like text ("თავი I"). Other headings
-    stay inside their chapter. Paragraphs before the first chapter (a title
-    page, a dedication) become an opening section named `default_title`.
-    Scene breaks right after a heading are dropped.
+    stay inside their chapter, except a subtitle right under the chapter
+    heading, which joins its title ("თავი I. ბოცვრის სოროში"). Paragraphs
+    before the first chapter (a title page, a dedication) become an opening
+    section named `default_title`. Scene breaks right after a heading are
+    dropped.
     """
     headings = [p for p in paragraphs if p.kind == ParagraphKind.HEADING]
     level = _chapter_size(headings)
@@ -55,7 +50,7 @@ def split_chapters(
         if p.kind != ParagraphKind.HEADING:
             return False
         by_size = level is not None and abs(p.font_size - level) < 0.3
-        by_text = _CHAPTER_TEXT.fullmatch(plain(p.text).strip()) is not None
+        by_text = is_chapter_text(p.text)
         if by_size and not by_text:
             notes.append(
                 Note(
@@ -70,10 +65,17 @@ def split_chapters(
     chapters: list[Chapter] = []
     front: list[Paragraph] = []
     for p in paragraphs:
-        if starts_chapter(p):
-            chapters.append(Chapter(title=plain(p.text).strip()))
-            continue
+        text = " ".join(plain(p.text).split())
         current = chapters[-1].paragraphs if chapters else front
+        subtitle = (
+            p.kind == ParagraphKind.HEADING and chapters and not current and not is_chapter_text(text)
+        )
+        if subtitle:
+            chapters[-1].title = f"{chapters[-1].title.rstrip('.')}. {text}"
+            continue
+        if starts_chapter(p):
+            chapters.append(Chapter(title=text))
+            continue
         if p.kind == ParagraphKind.SCENE_BREAK and not current:
             continue  # nothing to separate yet
         if p.kind == ParagraphKind.HEADING:

@@ -83,3 +83,19 @@ def test_footnotes_go_to_the_chapter_that_references_them() -> None:
     fn = Footnote(id=1, label="1", text="შენიშვნა", page=5)
     chapters, _ = split_chapters(paras, default_title="წიგნი", footnotes=[fn])
     assert [len(ch.footnotes) for ch in chapters] == [0, 1]
+
+
+def test_subtitle_under_chapter_heading_joins_the_title() -> None:
+    # Alice: "თავი I" then "ბოცვრის სოროში", both 12pt like every chapter.
+    paras = [
+        p("თავი I", H, 12.0),
+        p("ბოცვრის სოროში", H, 12.0),
+        p("ალისა..."),
+        p("თავი  II", H, 12.0),
+        p("ცრემლის გუბე", H, 12.0),
+        p("ოჰ!"),
+    ]
+    assert outline(paras) == [
+        ("თავი I. ბოცვრის სოროში", ["ალისა..."]),
+        ("თავი II. ცრემლის გუბე", ["ოჰ!"]),
+    ]
