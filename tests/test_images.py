@@ -1,0 +1,148 @@
+"""Pictures: extraction, which ones are kept, and where they go in the text."""
+
+from __future__ import annotations
+
+import io
+import shutil
+import subprocess
+import zipfile
+from pathlib import Path
+
+import pymupdf
+import pytest
+
+from geo_pdf2epub import images
+from geo_pdf2epub.epub import build_epub
+from geo_pdf2epub.extract import extract_images
+from geo_pdf2epub.models import Chapter, PageImage, Paragraph, ParagraphKind, RawLine
+from geo_pdf2epub.paragraphs import build_paragraphs
+from geo_pdf2epub.pipeline import convert
+
+LEFT, RIGHT, STEP = 36.0, 386.0, 16.0
+
+
+def line(page: int, y: float, text: str, x0: float = LEFT, x1: float = RIGHT) -> RawLine:
+    return RawLine(page=page, text=text, x0=x0, y0=y, x1=x1, y1=y + 11, font_size=11.0, font="f")
+
+
+def picture(page: int, y0: float, y1: float, x0: float = LEFT, x1: float = RIGHT, key: int = 7) -> PageImage:
+    return PageImage(page=page, x0=x0, y0=y0, x1=x1, y1=y1, key=key, data=b"jpg")
+
+
+def pixmap(alpha: bool) -> pymupdf.Pixmap:
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 60, 40), alpha)
+    pix.set_rect(pix.irect, (200, 80, 40, 128) if alpha else (200, 80, 40))
+    return pix
+
+
+def pdf_with_pictures() -> bytes:
+    doc = pymupdf.open()
+    page = doc.new_page(width=420, height=595)
+    page.insert_image(pymupdf.Rect(36, 100, 386, 300), stream=pixmap(False).tobytes("jpeg"))
+    page.insert_image(pymupdf.Rect(150, 350, 250, 450), pixmap=pixmap(True))
+    return bytes(doc.tobytes())
+
+
+# --- extraction -------------------------------------------------------------
+
+
+def test_extract_keeps_jpeg_and_png_with_transparency() -> None:
+    found = extract_images(pdf_with_pictures())
+    assert [(img.ext, round(img.y0), round(img.width)) for img in found] == [
+        ("jpg", 100, 300),  # aspect ratio kept inside the 350×200 box
+        ("png", 367, 100),
+    ]
+    assert found[0].data.startswith(b"\xff\xd8")  # JPEG kept as it was
+    png = pymupdf.Pixmap(found[1].data)
+    assert png.alpha  # the soft mask became PNG transparency
+
+
+# --- which pictures are kept ------------------------------------------------
+
+
+def test_select_drops_ornaments_decoration_and_backgrounds() -> None:
+    body = [line(p, 40 + STEP * k, "ტექსტი") for p in range(4) for k in range(20)]
+    illustration = picture(1, 400, 550, key=1)
+    lettering = picture(0, 50, 75, x0=100, x1=180, key=2)  # 25pt tall
+    logo = [picture(p, 520, 590, x0=180, x1=240, key=3) for p in range(3)]
+    background = picture(2, 30, 500, key=4)  # text printed over it
+    kept, notes = images.select([lettering, illustration, *logo, background], body)
+    assert kept == [illustration]
+    decisions = [n.decision for n in notes]
+    assert any("smaller than 40pt" in d for d in decisions)
+    assert any("on 3 pages" in d for d in decisions)
+    assert any("background" in d for d in decisions)
+
+
+# --- where they go ----------------------------------------------------------
+
+
+def test_text_below_a_picture_moves_up_to_one_line_spacing() -> None:
+    lines = [line(0, 40 + STEP * k, f"სტრიქონი {k}") for k in range(5)]
+    lines += [line(0, 460, "ქვემოთ")]
+    moved, spots = images.close_gaps(lines, [picture(0, 130, 420)])
+    assert moved[-1].y0 == pytest.approx(lines[4].y0 + STEP)
+    assert spots[0][1] == pytest.approx(lines[4].y0 + 0.01)
+
+
+def test_text_beside_a_picture_does_not_move() -> None:
+    lines = [line(0, 40 + STEP * k, f"სტრიქონი {k}", x1=200) for k in range(10)]
+    moved, _ = images.close_gaps(lines, [picture(0, 60, 150, x0=220)])
+    assert moved == lines
+
+
+def test_paragraph_around_a_picture_stays_whole_and_has_no_scene_break() -> None:
+    # Narration, a picture mid-paragraph, the paragraph goes on below it.
+    rows = [
+        line(0, 40, "ალისა წყლის პირას დასთან ერთად უსაქმოდ ჯდომამ მოქანცა.", x0=53),
+        line(0, 56, "ერთი-ორჯერ მის წიგნშიც ჩაიჭყიტა, მაგრამ შიგ არც სურათები"),
+        line(0, 72, "იყო და არც დიალოგები, ასეთ წიგნს რა ფასი აქვს, იფიქრა"),
+        line(0, 400, "მან და ისევ მდინარეს გახედა, სადაც არაფერი ხდებოდა"),
+        line(0, 416, "საინტერესო, მზე აჭერდა და ყველაფერი ძილს ჰგვრიდა.", x1=300),
+        line(0, 432, "ახალი აბზაცი იწყება აქ და გრძელდება მთელ სიგანეზე,", x0=53),
+        line(0, 448, "როგორც ჩვეულებრივ ხდება.", x1=200),
+    ]
+    pic = picture(0, 90, 380)
+    moved, spots = images.close_gaps(rows, [pic])
+    paras, _ = build_paragraphs(moved)
+    paras, files = images.place(paras, spots, text_width=RIGHT - LEFT)
+    assert [p.kind.value for p in paras] == ["text", "image", "text"]
+    assert paras[0].text.endswith("ძილს ჰგვრიდა.")
+    assert paras[1].text == pic.name
+    assert files == [pic]  # full width: scale stays 1.0
+
+
+def test_small_picture_keeps_its_width_and_one_file_per_picture() -> None:
+    paras = [Paragraph("ა", 0, y0=40), Paragraph("ბ", 1, y0=40)]
+    owl = picture(0, 100, 190, x0=278, x1=337)
+    again = picture(1, 10, 100, x0=278, x1=337)
+    out, files = images.place(paras, [(owl, 40.01), (again, 0.0)], text_width=350)
+    assert [p.kind.value for p in out] == ["text", "image", "image", "text"]
+    assert [f.scale for f in files] == [0.17]
+
+
+# --- EPUB -------------------------------------------------------------------
+
+
+def test_epub_has_figure_and_image_file() -> None:
+    owl = PageImage(page=0, x0=0, y0=0, x1=59, y1=87, key=347, data=b"\xff\xd8x", scale=0.17)
+    chapter = Chapter(title="t", paragraphs=[Paragraph(owl.name, 0, ParagraphKind.IMAGE)])
+    with zipfile.ZipFile(io.BytesIO(build_epub([chapter], title="t", images=[owl]))) as z:
+        html = z.read("EPUB/chapter_001.xhtml").decode()
+        opf = z.read("EPUB/content.opf").decode()
+        assert z.read("EPUB/images/image_0347.jpg") == b"\xff\xd8x"
+    assert '<figure class="image"><img src="images/image_0347.jpg" alt="" style="width: 17%"/></figure>' in html
+    assert 'href="images/image_0347.jpg" id="image347" media-type="image/jpeg"' in opf
+
+
+@pytest.mark.skipif(shutil.which("epubcheck") is None, reason="epubcheck not installed")
+def test_book_with_pictures_passes_epubcheck(sample_pdf: bytes, tmp_path: Path) -> None:
+    doc = pymupdf.open(stream=sample_pdf, filetype="pdf")
+    page = doc.new_page(width=doc[1].rect.width, height=doc[1].rect.height)
+    page.insert_image(pymupdf.Rect(36, 36, 300, 400), stream=pixmap(False).tobytes("jpeg"))
+    book = tmp_path / "book.epub"
+    result = convert(doc.tobytes(), title="ზღვის ხმა", author="ავტორი")
+    assert sum(p.kind == ParagraphKind.IMAGE for c in result.chapters for p in c.paragraphs) == 1
+    book.write_bytes(result.epub)
+    run = subprocess.run([str(shutil.which("epubcheck")), str(book)], capture_output=True, text=True)
+    assert "No errors or warnings detected." in run.stdout, run.stdout

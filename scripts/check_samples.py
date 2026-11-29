@@ -4,7 +4,7 @@
     uv run python scripts/check_samples.py --update   # accept the current results
 
 For each book it records numbers (paragraphs by kind, chapters, footnotes,
-bold/italic, metadata, file sizes, report notes, EPUBCheck) and the full text,
+bold/italic, pictures, metadata, file sizes, report notes, EPUBCheck) and the full text,
 one paragraph per line. A change in either is printed, with a short text diff;
 the full diff is saved next to the baseline. Exits with 1 when anything
 changed, so it can run before a commit.
@@ -75,6 +75,7 @@ def stats(result: Result, epubcheck: str | None) -> dict[str, Any]:
     with zipfile.ZipFile(io.BytesIO(result.epub)) as z:
         files = {i.filename: i.file_size for i in z.infolist() if "/chapter_" in i.filename}
         html = "".join(z.read(n).decode() for n in files)
+        pictures = [i.file_size for i in z.infolist() if "/images/" in i.filename]
     notes = Counter(n.kind.value for n in result.notes)
     hyphen = [n.decision for n in result.notes if n.kind.value == "hyphen"]
     meta = result.metadata
@@ -88,6 +89,8 @@ def stats(result: Result, epubcheck: str | None) -> dict[str, Any]:
         "italic runs": html.count("<i>"),
         "files": len(files),
         "largest file (KB)": round(max(files.values(), default=0) / 1024),
+        "pictures": len(pictures),
+        "pictures (KB)": round(sum(pictures) / 1024),
         "notes": dict(sorted(notes.items())),
         "hyphens kept": sum(1 for d in hyphen if d.startswith("kept")),
         "hyphens joined unseen": next(

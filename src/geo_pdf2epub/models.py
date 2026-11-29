@@ -50,6 +50,8 @@ class ParagraphKind(StrEnum):
     ATTRIBUTION = "attribution"  # "დჰამაპადა (93)"
     # A poem in body-size type inside the text (verse.py); lines split by "\n".
     POEM = "poem"
+    # A picture; the text is its file name in the EPUB (PageImage.name).
+    IMAGE = "image"
 
     @property
     def quoted(self) -> bool:
@@ -62,6 +64,34 @@ class Paragraph:
     page: int  # page where the paragraph starts
     kind: ParagraphKind = ParagraphKind.TEXT
     font_size: float = 0.0  # of its first line; tells heading levels apart
+    y0: float = 0.0  # top of its first line; places pictures between paragraphs
+
+
+@dataclass(frozen=True, slots=True)
+class PageImage:
+    """A picture placed on a page, with its box in PDF points."""
+
+    page: int
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+    key: int  # the same picture placed twice has the same key (PDF xref)
+    data: bytes = field(repr=False)
+    ext: str = "jpg"  # "jpg" or "png"
+    scale: float = 1.0  # shown width as a share of the text width
+
+    @property
+    def width(self) -> float:
+        return self.x1 - self.x0
+
+    @property
+    def height(self) -> float:
+        return self.y1 - self.y0
+
+    @property
+    def name(self) -> str:
+        return f"images/image_{self.key:04}.{self.ext}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +152,7 @@ class NoteKind(StrEnum):
     FOOTNOTE = "footnote"
     METADATA = "metadata"
     VERSE = "verse"
+    IMAGE = "image"
     OTHER = "other"
 
 

@@ -135,9 +135,11 @@ def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]
             )
         )
 
-    def scene_break(page: int) -> None:
+    def scene_break(line: RawLine) -> None:
         if paras and paras[-1].kind != ParagraphKind.SCENE_BREAK:
-            paras.append(Paragraph(text="", page=page, kind=ParagraphKind.SCENE_BREAK))
+            paras.append(
+                Paragraph(text="", page=line.page, kind=ParagraphKind.SCENE_BREAK, y0=line.y0)
+            )
 
     quote: list[RawLine] = []
     for i, line in enumerate(lines):
@@ -148,6 +150,7 @@ def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]
                     page=line.page,
                     kind=ParagraphKind.ATTRIBUTION,
                     font_size=line.font_size,
+                    y0=line.y0,
                 )
             )
             prev = None
@@ -165,7 +168,11 @@ def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]
             else:
                 paras.append(
                     Paragraph(
-                        text=text, page=line.page, kind=ParagraphKind.POEM, font_size=line.font_size
+                        text=text,
+                        page=line.page,
+                        kind=ParagraphKind.POEM,
+                        font_size=line.font_size,
+                        y0=line.y0,
                     )
                 )
             prev = line
@@ -184,7 +191,7 @@ def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]
         kind = ParagraphKind.HEADING if layout.heading(line) else ParagraphKind.TEXT
 
         if is_scene_mark(bare):
-            scene_break(line.page)
+            scene_break(line)
             prev = None
             continue
 
@@ -195,7 +202,7 @@ def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]
             and line.y0 - prev.y0 > SCENE_GAP * layout.spacing
         )
         if gap and kind == ParagraphKind.TEXT and paras and paras[-1].kind == ParagraphKind.TEXT:
-            scene_break(line.page)
+            scene_break(line)
 
         heading_continues = (
             kind == ParagraphKind.HEADING
@@ -233,7 +240,9 @@ def build_paragraphs(lines: list[RawLine]) -> tuple[list[Paragraph], list[Note]]
                     )
                 )
             paras.append(
-                Paragraph(text=text, page=line.page, kind=kind, font_size=line.font_size)
+                Paragraph(
+                    text=text, page=line.page, kind=kind, font_size=line.font_size, y0=line.y0
+                )
             )
         else:
             paras[-1].text, note = dehyphenator.join(paras[-1].text, text, line.page)

@@ -5,8 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from . import chapters, clean, epub, extract, footnotes, metadata, paragraphs
+from . import images as images_
 from .metadata import Metadata
-from .models import Chapter, Note, RawLine
+from .models import Chapter, Note, PageImage, RawLine
 
 
 @dataclass(slots=True)
@@ -26,6 +27,7 @@ def convert(
     meta: Metadata | None = None,
     filename: str = "",
     cover_page: int | None = 0,
+    images: bool = True,
 ) -> Result:
     """Convert a PDF to EPUB. `cover_page=None` means no cover.
 
@@ -36,6 +38,7 @@ def convert(
     lines = extract.extract_lines(pdf_bytes)
     if cover_page is not None:
         lines = [line for line in lines if line.page != cover_page]
+    pictures = extract.extract_images(pdf_bytes) if images else []
     return convert_lines(
         lines,
         title=title,
@@ -43,6 +46,8 @@ def convert(
         meta=meta,
         filename=filename,
         pdf_author=extract.pdf_author(pdf_bytes),
+        # The cover page is already the cover.
+        images=[img for img in pictures if img.page != cover_page],
         cover_jpeg=(
             extract.render_page_jpeg(pdf_bytes, cover_page)
             if cover_page is not None
@@ -60,6 +65,7 @@ def convert_lines(
     filename: str = "",
     pdf_author: str | None = None,
     cover_jpeg: bytes | None = None,
+    images: list[PageImage] | None = None,
 ) -> Result:
     """Everything after extraction. Usable with lines loaded from JSON."""
     given = meta or Metadata()
@@ -75,10 +81,18 @@ def convert_lines(
     title = info.title or "Untitled"
     lines, fns, n = footnotes.extract_footnotes(lines)
     notes += n
+    pictures, n = images_.select(images or [], lines)
+    notes += n
+    lines, spots = images_.close_gaps(lines, pictures)
     paras, n = paragraphs.build_paragraphs(lines)
     notes += n
+    if spots:
+        layout = paragraphs.Layout.of([ln for ln in lines if ln.text.strip()])
+        paras, pictures = images_.place(paras, spots, layout.right - layout.left)
     chaps, n = chapters.split_chapters(paras, default_title=title, footnotes=fns)
     notes += n
 
-    book = epub.build_epub(chaps, title=title, meta=info, cover_jpeg=cover_jpeg)
+    book = epub.build_epub(
+        chaps, title=title, meta=info, cover_jpeg=cover_jpeg, images=pictures
+    )
     return Result(epub=book, notes=notes, chapters=chaps, metadata=info)

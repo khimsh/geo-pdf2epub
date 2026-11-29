@@ -18,6 +18,7 @@ from .models import (
     ITALIC_ON,
     STYLE_MARK,
     Chapter,
+    PageImage,
     ParagraphKind,
     footnote_ref,
     plain,
@@ -38,6 +39,8 @@ blockquote p:first-child, blockquote p.verse, blockquote p.attribution { text-in
 p.verse { text-align: left; margin: 0.5em 0; }
 p.attribution { text-align: right; font-style: italic; margin-top: 0.5em; }
 p.poem { text-indent: 0; text-align: left; margin: 1em 0 1em 2em; }
+figure.image { margin: 1em 0; text-align: center; page-break-inside: avoid; break-inside: avoid; }
+figure.image img { max-width: 100%; max-height: 95vh; height: auto; object-fit: contain; }
 """
 
 
@@ -89,6 +92,7 @@ def build_epub(
     title: str,
     meta: Metadata | None = None,
     cover_jpeg: bytes | None = None,
+    images: list[PageImage] | None = None,
 ) -> bytes:
     meta = meta or Metadata(title=title)
     book = epub.EpubBook()
@@ -117,6 +121,14 @@ def build_epub(
     if cover_jpeg:
         book.set_cover("cover.jpg", cover_jpeg)
 
+    scales: dict[str, float] = {}
+    for img in images or []:
+        media = "image/png" if img.ext == "png" else "image/jpeg"
+        book.add_item(
+            epub.EpubImage(uid=f"image{img.key}", file_name=img.name, media_type=media, content=img.data)
+        )
+        scales[img.name] = img.scale
+
     style = epub.EpubItem(
         uid="style", file_name="style.css", media_type="text/css", content=_CSS
     )
@@ -137,7 +149,7 @@ def build_epub(
     toc: list[epub.EpubHtml] = []
     for part, file, first in files:
         item = epub.EpubHtml(title=part.title, file_name=file, lang=meta.language)
-        item.content = _chapter_html(part, file, targets, continued=not first)
+        item.content = _chapter_html(part, file, targets, continued=not first, scales=scales)
         item.add_item(style)
         book.add_item(item)
         items.append(item)
@@ -186,8 +198,12 @@ def _chapter_html(
     file: str,
     targets: dict[int, tuple[str, str]],
     continued: bool = False,
+    scales: dict[str, float] | None = None,
 ) -> str:
-    """XHTML body of one file. A `continued` part of a chapter gets no h1."""
+    """XHTML body of one file. A `continued` part of a chapter gets no h1.
+
+    `scales` gives each picture's width as a share of the text width.
+    """
     def inline(text: str) -> str:
         """Escape text; footnote tokens become links, style markers <b>/<i>."""
         return _styled(text, links)
@@ -234,6 +250,12 @@ def _chapter_html(
             case ParagraphKind.HEADING:
                 # Headings are styled by CSS; PDF bold on them would double up.
                 parts.append(f"<h2>{inline(plain(paragraph.text))}</h2>")
+            case ParagraphKind.IMAGE:
+                width = round(100 * (scales or {}).get(paragraph.text, 1.0))
+                parts.append(
+                    f'<figure class="image"><img src="{escape(paragraph.text)}" alt="" '
+                    f'style="width: {width}%"/></figure>'
+                )
             case ParagraphKind.TEXT:
                 parts.append(f"<p>{inline(paragraph.text)}</p>")
     if in_quote:

@@ -7,7 +7,7 @@ from typing import Any
 
 import pymupdf
 
-from .models import BOLD_OFF, BOLD_ON, ITALIC_OFF, ITALIC_ON, RawLine
+from .models import BOLD_OFF, BOLD_ON, ITALIC_OFF, ITALIC_ON, PageImage, RawLine
 
 # PyMuPDF span flag bits
 _FLAG_ITALIC = 1 << 1
@@ -215,6 +215,73 @@ def _make_line(line: dict[str, Any], page: int) -> RawLine | None:
         bold=main_bold,
         italic=main_italic,
     )
+
+
+# Keys for inline images, past any real xref.
+_INLINE_KEY = 1_000_000
+
+
+def extract_images(pdf_bytes: bytes) -> list[PageImage]:
+    """Every picture placement in the PDF, in page order, top to bottom.
+
+    Choosing which ones belong in the book is images.py's job.
+    """
+    found: list[PageImage] = []
+    data: dict[int, tuple[bytes, str] | None] = {}  # xref -> encoded picture
+    with open_pdf(pdf_bytes) as doc:
+        for index, page in enumerate(doc):
+            infos = sorted(page.get_image_info(xrefs=True), key=lambda i: i["bbox"][1])
+            for info in infos:
+                box = pymupdf.Rect(info["bbox"]) & page.rect
+                if box.is_empty:
+                    continue
+                xref = info["xref"]
+                if xref:
+                    if xref not in data:
+                        data[xref] = _image_bytes(doc, xref)
+                    encoded, key = data[xref], xref
+                else:  # an inline image has no xref: render its area
+                    pix = page.get_pixmap(clip=box, dpi=150)
+                    encoded, key = (pix.tobytes("png"), "png"), _INLINE_KEY + len(found)
+                if encoded is None:
+                    continue
+                found.append(
+                    PageImage(
+                        page=index,
+                        x0=box.x0,
+                        y0=box.y0,
+                        x1=box.x1,
+                        y1=box.y1,
+                        key=key,
+                        data=encoded[0],
+                        ext=encoded[1],
+                    )
+                )
+    return found
+
+
+def _image_bytes(doc: pymupdf.Document, xref: int) -> tuple[bytes, str] | None:
+    """A picture as JPEG or PNG bytes, e-reader safe.
+
+    JPEGs and PNGs in RGB or grey are kept as they are (no quality loss).
+    Others are re-encoded: CMYK to RGB, a soft mask (transparency) added as
+    PNG alpha, other formats (JPEG 2000, JBIG2...) to JPEG or PNG.
+    """
+    try:
+        info = doc.extract_image(xref) or {}
+        smask = info.get("smask") or 0
+        if not smask and info.get("ext") in ("jpeg", "png") and info.get("colorspace") in (1, 3):
+            return info["image"], "jpg" if info["ext"] == "jpeg" else "png"
+        pix = pymupdf.Pixmap(doc, xref)
+        if pix.colorspace and pix.colorspace.n not in (1, 3):
+            pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+        if smask and not pix.alpha:  # newer PyMuPDF applies the mask itself
+            pix = pymupdf.Pixmap(pix, pymupdf.Pixmap(doc, smask))
+        if pix.alpha:
+            return pix.tobytes("png"), "png"
+        return pix.tobytes("jpeg", jpg_quality=90), "jpg"
+    except Exception:  # MuPDF's errors aren't RuntimeErrors
+        return None  # damaged or unsupported picture: leave it out
 
 
 def pdf_author(pdf_bytes: bytes) -> str | None:

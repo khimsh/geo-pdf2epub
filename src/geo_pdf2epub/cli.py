@@ -98,6 +98,9 @@ def convert(
         int, typer.Option(help="1-based page rendered as the cover.")
     ] = 1,
     no_cover: Annotated[bool, typer.Option("--no-cover")] = False,
+    no_images: Annotated[
+        bool, typer.Option("--no-images", help="Leave the pictures out.")
+    ] = False,
 ) -> None:
     """Convert to EPUB and write a report of uncertain decisions.
 
@@ -128,6 +131,7 @@ def convert(
             meta=meta,
             filename=source.stem,
             cover_page=None if no_cover else cover_page - 1,
+            images=not no_images,
         )
 
     output.write_bytes(result.epub)

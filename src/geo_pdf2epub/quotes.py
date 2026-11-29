@@ -68,7 +68,9 @@ def quote_paragraphs(
 
     def start(kind: ParagraphKind, ln: RawLine) -> None:
         paras.append(
-            Paragraph(text=ln.text.strip(), page=ln.page, kind=kind, font_size=ln.font_size)
+            Paragraph(
+                text=ln.text.strip(), page=ln.page, kind=kind, font_size=ln.font_size, y0=ln.y0
+            )
         )
 
     for i, ln in enumerate(body):
