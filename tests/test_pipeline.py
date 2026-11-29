@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import re
 import zipfile
 from pathlib import Path
 
@@ -10,6 +11,16 @@ from geo_pdf2epub.cli import app
 from geo_pdf2epub.models import Note, NoteKind
 from geo_pdf2epub.pipeline import convert
 from geo_pdf2epub.report import format_report
+
+
+def plain_output(output: str) -> str:
+    """CLI output without colours and error-box borders, words single-spaced.
+
+    Rich colours and boxes errors on CI (it detects GitHub Actions), and may
+    wrap a message inside the box.
+    """
+    text = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    return " ".join(re.sub(r"[│╭╮╰╯─]", " ", text).split())
 
 
 def all_chapters(z: zipfile.ZipFile) -> str:
@@ -99,7 +110,7 @@ def test_cli_refuses_one_book_options_for_many(sample_pdf: bytes, tmp_path: Path
     b.write_bytes(sample_pdf)
     result = CliRunner().invoke(app, ["convert", str(a), str(b), "--title", "x"])
     assert result.exit_code != 0
-    assert "--title is for one book" in result.output
+    assert "--title is for one book" in plain_output(result.output)
     result = CliRunner().invoke(app, ["convert", str(a), str(b), "-o", str(tmp_path / "x.epub")])
     assert result.exit_code != 0
     assert not (tmp_path / "a.epub").exists()
