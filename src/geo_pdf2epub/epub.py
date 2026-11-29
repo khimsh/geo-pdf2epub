@@ -16,6 +16,8 @@ from .models import (
     FOOTNOTE_REF,
     ITALIC_OFF,
     ITALIC_ON,
+    SPACED_OFF,
+    SPACED_ON,
     STYLE_MARK,
     Chapter,
     PageImage,
@@ -45,6 +47,7 @@ section.titlepage p.author { font-size: 1.3em; margin-bottom: 1em; }
 section.titlepage h1 { font-size: 2em; margin: 0 0 2em; }
 section.titlepage p.credit { margin: 0.3em 0; }
 section.titlepage p.publisher { margin-top: 3em; }
+span.spaced { letter-spacing: 0.15em; }
 figure.image { margin: 1em 0; text-align: center; page-break-inside: avoid; break-inside: avoid; }
 figure.image img { max-width: 100%; max-height: 95vh; height: auto; object-fit: contain; }
 """
@@ -208,8 +211,20 @@ def title_page_html(title: str, meta: Metadata) -> str:
     return "\n".join(parts)
 
 
+# Style marker -> (tag name, on?); tags open in this order, close in reverse.
+_MARKERS = {
+    BOLD_ON: ("b", True),
+    BOLD_OFF: ("b", False),
+    ITALIC_ON: ("i", True),
+    ITALIC_OFF: ("i", False),
+    SPACED_ON: ("span", True),
+    SPACED_OFF: ("span", False),
+}
+_OPEN = {"b": "<b>", "i": "<i>", "span": '<span class="spaced">'}
+
+
 def _styled(text: str, render: Callable[[str], str]) -> str:
-    """Turn style markers into well-nested <b>/<i> around rendered text.
+    """Turn style markers into well-nested <b>/<i>/<span> around rendered text.
 
     Markers switch styles on and off independently, which can overlap
     ("<b>a<i>b</b>c</i>"). Instead, whenever the style changes before
@@ -217,18 +232,17 @@ def _styled(text: str, render: Callable[[str], str]) -> str:
     XHTML is always valid; empty runs produce no tags.
     """
     out: list[str] = []
-    want = {"b": False, "i": False}
+    want = dict.fromkeys(_OPEN, False)
     open_: tuple[str, ...] = ()
     for piece in re.split(f"({STYLE_MARK.pattern})", text):
-        if piece in (BOLD_ON, BOLD_OFF):
-            want["b"] = piece == BOLD_ON
-        elif piece in (ITALIC_ON, ITALIC_OFF):
-            want["i"] = piece == ITALIC_ON
+        if piece in _MARKERS:
+            tag, on = _MARKERS[piece]
+            want[tag] = on
         elif piece:
-            tags = tuple(t for t in ("b", "i") if want[t])
+            tags = tuple(t for t in _OPEN if want[t])
             if tags != open_ and piece.strip():  # spaces don't split a run
                 out.extend(f"</{t}>" for t in reversed(open_))
-                out.extend(f"<{t}>" for t in tags)
+                out.extend(_OPEN[t] for t in tags)
                 open_ = tags
             out.append(render(piece))
     out.extend(f"</{t}>" for t in reversed(open_))

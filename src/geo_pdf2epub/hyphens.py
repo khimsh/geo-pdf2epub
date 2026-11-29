@@ -13,7 +13,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from .models import Note, NoteKind, plain
+from .models import STYLE_CHARS, Note, NoteKind, plain
 
 LETTER = "ა-ჺ"  # Mkhedruli
 _WORD = re.compile(rf"[{LETTER}]+(?:-[{LETTER}]+)*")
@@ -25,8 +25,8 @@ SOFT_HYPHEN = "­"
 HYPHENS = ("-", SOFT_HYPHEN, "‐")
 
 # Style markers at a line's edges ("<b>არასო-</b>"), set aside while joining.
-_TRAILING_STYLE = re.compile("[\ue010-\ue013]+$")
-_LEADING_STYLE = re.compile("^[\ue010-\ue013]+")
+_TRAILING_STYLE = re.compile(f"[{STYLE_CHARS}]+$")
+_LEADING_STYLE = re.compile(f"^[{STYLE_CHARS}]+")
 
 # Reduplications like "ცალ-ცალკე" need a first part this long; shorter ones
 # are usually syllables ("გო-გონა", "ნა-ნახი").

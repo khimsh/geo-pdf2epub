@@ -36,6 +36,8 @@ from geo_pdf2epub.models import (
     FOOTNOTE_REF,
     ITALIC_OFF,
     ITALIC_ON,
+    SPACED_OFF,
+    SPACED_ON,
     ParagraphKind,
     plain,
 )
@@ -46,11 +48,13 @@ SAMPLES = ROOT / "samples"
 BASELINE = SAMPLES / ".baseline"
 DIFF_LINES = 20  # changed text lines shown per book; the rest go to the .diff file
 
-_SHOW = str.maketrans({BOLD_ON: "**", BOLD_OFF: "**", ITALIC_ON: "_", ITALIC_OFF: "_"})
+_SHOW = str.maketrans(
+    {BOLD_ON: "**", BOLD_OFF: "**", ITALIC_ON: "_", ITALIC_OFF: "_", SPACED_ON: "{", SPACED_OFF: "}"}
+)
 
 
 def readable(text: str) -> str:
-    """Paragraph text with **bold**, _italic_ and [^n] footnote markers."""
+    """Paragraph text with **bold**, _italic_, {spaced} and [^n] footnote markers."""
     return FOOTNOTE_REF.sub(r"[^\1]", text).translate(_SHOW).replace("\n", " / ")
 
 

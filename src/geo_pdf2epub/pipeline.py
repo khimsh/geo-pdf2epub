@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from . import bookmarks as bookmarks_
-from . import chapters, clean, epub, extract, footnotes, metadata, paragraphs, titlepage
+from . import chapters, clean, epub, extract, footnotes, metadata, paragraphs, spacing, titlepage
 from . import images as images_
 from .metadata import Metadata
 from .models import Bookmark, Chapter, Note, PageImage, ParagraphKind, RawLine
@@ -83,6 +83,8 @@ def convert_lines(
     given.author = (author or given.author or "").strip() or None
     notes: list[Note] = []
 
+    lines, n = spacing.join_spaced_lines(lines)
+    notes += n
     lines, n = clean.remove_page_furniture(lines)
     notes += n
     info, n = metadata.resolve(lines, given, filename, pdf_author)

@@ -131,7 +131,10 @@ def footnote_ref(footnote_id: int) -> str:
 # that switch a style on or off. They travel through every stage with the
 # text; compare text with `plain()`, and epub.py turns them into <b>/<i>.
 BOLD_ON, BOLD_OFF, ITALIC_ON, ITALIC_OFF = "\ue010", "\ue011", "\ue012", "\ue013"
-STYLE_MARK = re.compile("[\ue010-\ue013]")
+# Letter-spaced emphasis, rejoined into words (spacing.py).
+SPACED_ON, SPACED_OFF = "\ue014", "\ue015"
+STYLE_CHARS = "\ue010-\ue015"  # for regex character classes
+STYLE_MARK = re.compile(f"[{STYLE_CHARS}]")
 
 
 def plain(text: str) -> str:

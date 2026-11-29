@@ -8,7 +8,7 @@ from dataclasses import replace
 
 from .clean import body_font_size
 from .hyphens import Dehyphenator
-from .models import Footnote, Note, NoteKind, RawLine, footnote_ref, plain
+from .models import STYLE_CHARS, Footnote, Note, NoteKind, RawLine, footnote_ref, plain
 
 # Footnote text is at least this much smaller than the body text (points).
 SMALLER_BY = 0.5
@@ -19,7 +19,7 @@ _START = re.compile(r"\s*(\d{1,3})\s+(.*)", re.DOTALL)
 
 def _without_label(text: str, label: str) -> str:
     """Footnote text without its leading number, keeping style markers."""
-    return re.sub(rf"^((?:\s|[\ue010-\ue013])*){label}\s*", r"\1", text, count=1).strip()
+    return re.sub(rf"^((?:\s|[{STYLE_CHARS}])*){label}\s*", r"\1", text, count=1).strip()
 
 
 def _marker(label: str) -> re.Pattern[str]:
@@ -28,7 +28,7 @@ def _marker(label: str) -> re.Pattern[str]:
     Style markers may follow it ("ფეხსაცმელი.1" at the end of an italic line).
     """
     return re.compile(
-        rf"(?<=[^\s\d(\[–—-]){label}(?=[\ue010-\ue013]*(?:[\s.,;:!?)»“”\"']|$))"
+        rf"(?<=[^\s\d(\[–—-]){label}(?=[{STYLE_CHARS}]*(?:[\s.,;:!?)»“”\"']|$))"
     )
 
 
