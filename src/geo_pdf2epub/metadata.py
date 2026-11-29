@@ -156,6 +156,12 @@ class Credit:
     page: int
 
 
+def is_credit(text: str) -> bool:
+    """A translator, illustrator or digitizer credit line."""
+    line = " ".join(plain(text).split())
+    return any(p.search(line) for patterns in _CREDITS.values() for p, _ in patterns)
+
+
 def find_credits(lines: list[RawLine]) -> dict[str, Credit]:
     """Translator, illustrator and digitizer from credit lines on the first pages.
 

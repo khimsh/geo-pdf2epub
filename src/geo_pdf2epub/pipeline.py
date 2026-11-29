@@ -5,10 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from . import bookmarks as bookmarks_
-from . import chapters, clean, epub, extract, footnotes, metadata, paragraphs
+from . import chapters, clean, epub, extract, footnotes, metadata, paragraphs, titlepage
 from . import images as images_
 from .metadata import Metadata
-from .models import Bookmark, Chapter, Note, PageImage, RawLine
+from .models import Bookmark, Chapter, Note, PageImage, ParagraphKind, RawLine
 
 
 @dataclass(slots=True)
@@ -29,6 +29,7 @@ def convert(
     filename: str = "",
     cover_page: int | None = 0,
     images: bool = True,
+    title_page: bool = True,
 ) -> Result:
     """Convert a PDF to EPUB. `cover_page=None` means no cover.
 
@@ -48,6 +49,7 @@ def convert(
         filename=filename,
         pdf_author=extract.pdf_author(pdf_bytes),
         bookmarks=extract.pdf_bookmarks(pdf_bytes),
+        title_page=title_page,
         # The cover page is already the cover.
         images=[img for img in pictures if img.page != cover_page],
         cover_jpeg=(
@@ -69,8 +71,12 @@ def convert_lines(
     cover_jpeg: bytes | None = None,
     images: list[PageImage] | None = None,
     bookmarks: list[Bookmark] | None = None,
+    title_page: bool = True,
 ) -> Result:
-    """Everything after extraction. Usable with lines loaded from JSON."""
+    """Everything after extraction. Usable with lines loaded from JSON.
+
+    `title_page` makes a title page from the metadata and drops the PDF's.
+    """
     given = meta or Metadata()
     # File names like "წიგნი .pdf" leave stray spaces (EPUBCheck NCX-004).
     given.title = (title or given.title or "").strip() or None
@@ -103,8 +109,17 @@ def convert_lines(
         bookmarked=[m.title for m in marks] + [lines[i].text for i in chapter_lines],
     )
     notes += n
+    if title_page:
+        chaps, n = titlepage.drop_pdf_title_page(chaps, info)
+        notes += n
+    used = {p.text for ch in chaps for p in ch.paragraphs if p.kind == ParagraphKind.IMAGE}
 
     book = epub.build_epub(
-        chaps, title=title, meta=info, cover_jpeg=cover_jpeg, images=pictures
+        chaps,
+        title=title,
+        meta=info,
+        cover_jpeg=cover_jpeg,
+        images=[img for img in pictures if img.name in used],
+        title_page=title_page,
     )
     return Result(epub=book, notes=notes, chapters=chaps, metadata=info)

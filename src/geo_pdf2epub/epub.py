@@ -39,6 +39,12 @@ blockquote p:first-child, blockquote p.verse, blockquote p.attribution { text-in
 p.verse { text-align: left; margin: 0.5em 0; }
 p.attribution { text-align: right; font-style: italic; margin-top: 0.5em; }
 p.poem { text-indent: 0; text-align: left; margin: 1em 0 1em 2em; }
+section.titlepage { text-align: center; margin-top: 15%; }
+section.titlepage p { text-indent: 0; text-align: center; }
+section.titlepage p.author { font-size: 1.3em; margin-bottom: 1em; }
+section.titlepage h1 { font-size: 2em; margin: 0 0 2em; }
+section.titlepage p.credit { margin: 0.3em 0; }
+section.titlepage p.publisher { margin-top: 3em; }
 figure.image { margin: 1em 0; text-align: center; page-break-inside: avoid; break-inside: avoid; }
 figure.image img { max-width: 100%; max-height: 95vh; height: auto; object-fit: contain; }
 """
@@ -93,6 +99,7 @@ def build_epub(
     meta: Metadata | None = None,
     cover_jpeg: bytes | None = None,
     images: list[PageImage] | None = None,
+    title_page: bool = False,
 ) -> bytes:
     meta = meta or Metadata(title=title)
     book = epub.EpubBook()
@@ -161,11 +168,44 @@ def build_epub(
     book.toc = toc
     book.add_item(epub.EpubNcx())
     book.add_item(epub.EpubNav())
-    book.spine = ["nav", *items]
+    front: list[epub.EpubHtml | str] = []
+    if title_page:
+        page = epub.EpubHtml(
+            uid="titlepage", title=title, file_name="title.xhtml", lang=meta.language
+        )
+        page.content = title_page_html(title, meta)
+        page.add_item(style)
+        book.add_item(page)
+        front.append(page)
+    book.spine = [*front, "nav", *items]
 
     buffer = io.BytesIO()
     epub.write_epub(buffer, book)
     return buffer.getvalue()
+
+
+# Credit labels on the generated title page, names in the nominative case.
+_CREDIT_LABELS = (
+    ("translator", "მთარგმნელი"),
+    ("illustrator", "ილუსტრატორი"),
+    ("digitizer", "ციფრული ვერსია"),
+)
+
+
+def title_page_html(title: str, meta: Metadata) -> str:
+    """The generated title page: author, title, credits, publisher and year."""
+    parts = ['<section class="titlepage" epub:type="titlepage">']
+    if meta.author:
+        parts.append(f'<p class="author">{escape(meta.author)}</p>')
+    parts.append(f"<h1>{escape(title)}</h1>")
+    for field, label in _CREDIT_LABELS:
+        if name := getattr(meta, field):
+            parts.append(f'<p class="credit">{label}: {escape(name)}</p>')
+    imprint = ", ".join(v for v in (meta.publisher, meta.date) if v)
+    if imprint:
+        parts.append(f'<p class="publisher">{escape(imprint)}</p>')
+    parts.append("</section>")
+    return "\n".join(parts)
 
 
 def _styled(text: str, render: Callable[[str], str]) -> str:

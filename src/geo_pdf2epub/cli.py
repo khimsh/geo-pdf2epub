@@ -133,6 +133,13 @@ def convert(
     no_images: Annotated[
         bool, typer.Option("--no-images", help="Leave the pictures out.")
     ] = False,
+    no_title_page: Annotated[
+        bool,
+        typer.Option(
+            "--no-title-page",
+            help="Keep the PDF's title page instead of making one from the metadata.",
+        ),
+    ] = False,
 ) -> None:
     """Convert PDFs to EPUB.
 
@@ -169,6 +176,7 @@ def convert(
             report=report,
             cover_page=None if no_cover else cover_page - 1,
             images=not no_images,
+            title_page=not no_title_page,
         )
         for book, out in zip(books, _outputs(books, output))
     ]
@@ -236,6 +244,7 @@ class _Task:
     report: bool
     cover_page: int | None
     images: bool
+    title_page: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,6 +262,7 @@ def _convert_one(task: _Task) -> _Done:
                 lines_from_json(task.source.read_text(encoding="utf-8")),
                 meta=task.meta,
                 filename=task.source.stem,
+                title_page=task.title_page,
             )
         else:
             result = pipeline.convert(
@@ -261,6 +271,7 @@ def _convert_one(task: _Task) -> _Done:
                 filename=task.source.stem,
                 cover_page=task.cover_page,
                 images=task.images,
+                title_page=task.title_page,
             )
         task.output.write_bytes(result.epub)
         if task.report:
