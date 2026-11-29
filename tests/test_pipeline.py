@@ -63,7 +63,46 @@ def test_cli_convert(sample_pdf: bytes, tmp_path: Path) -> None:
     result = CliRunner().invoke(app, ["convert", str(pdf)])
     assert result.exit_code == 0, result.output
     assert (tmp_path / "book.epub").exists()
+    assert not (tmp_path / "book.report.txt").exists()  # only with --report
+
+    result = CliRunner().invoke(app, ["convert", str(pdf), "--report"])
+    assert result.exit_code == 0, result.output
     assert (tmp_path / "book.report.txt").exists()
+
+
+def test_cli_converts_a_folder_into_another(sample_pdf: bytes, tmp_path: Path) -> None:
+    books = tmp_path / "books"
+    books.mkdir()
+    for name in ("ერთი.pdf", "ორი.pdf"):
+        (books / name).write_bytes(sample_pdf)
+    (books / "notes.txt").write_text("not a book")
+    out = tmp_path / "out"
+    result = CliRunner().invoke(app, ["convert", str(books), "-o", str(out), "-j", "2"])
+    assert result.exit_code == 0, result.output
+    assert sorted(p.name for p in out.iterdir()) == ["ერთი.epub", "ორი.epub"]
+    assert "Converted 2 of 2 books." in result.output
+
+
+def test_cli_batch_goes_on_after_a_broken_pdf(sample_pdf: bytes, tmp_path: Path) -> None:
+    good, bad = tmp_path / "good.pdf", tmp_path / "bad.pdf"
+    good.write_bytes(sample_pdf)
+    bad.write_bytes(b"not a pdf")
+    result = CliRunner().invoke(app, ["convert", str(bad), str(good)])
+    assert result.exit_code == 1
+    assert (tmp_path / "good.epub").exists()
+    assert "Converted 1 of 2 books." in result.output
+
+
+def test_cli_refuses_one_book_options_for_many(sample_pdf: bytes, tmp_path: Path) -> None:
+    a, b = tmp_path / "a.pdf", tmp_path / "b.pdf"
+    a.write_bytes(sample_pdf)
+    b.write_bytes(sample_pdf)
+    result = CliRunner().invoke(app, ["convert", str(a), str(b), "--title", "x"])
+    assert result.exit_code != 0
+    assert "--title is for one book" in result.output
+    result = CliRunner().invoke(app, ["convert", str(a), str(b), "-o", str(tmp_path / "x.epub")])
+    assert result.exit_code != 0
+    assert not (tmp_path / "a.epub").exists()
 
 
 def test_cli_lines_json(sample_pdf: bytes, tmp_path: Path) -> None:

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import os
+from collections.abc import Iterator
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
 
@@ -41,13 +45,34 @@ def lines(
 
 @app.command()
 def convert(
-    source: Annotated[
-        Path,
+    sources: Annotated[
+        list[Path],
         typer.Argument(
-            exists=True, dir_okay=False, help="A PDF, or a JSON file from `lines --json`."
+            exists=True,
+            help="PDFs, folders of PDFs, or JSON files from `lines --json`.",
+            show_default=False,
         ),
     ],
-    output: Annotated[Path | None, typer.Option("--output", "-o")] = None,
+    output: Annotated[
+        Path | None,
+        typer.Option(
+            "--output",
+            "-o",
+            help="FILE.epub for one book, or a folder for the EPUBs. "
+            "Default: next to each PDF.",
+        ),
+    ] = None,
+    report: Annotated[
+        bool,
+        typer.Option(
+            "--report",
+            help="Also save the uncertain decisions as NAME.report.txt next to each EPUB.",
+        ),
+    ] = False,
+    jobs: Annotated[
+        int,
+        typer.Option("--jobs", "-j", help="Books converted at once. Default: one per CPU."),
+    ] = 0,
     title: Annotated[
         str | None,
         typer.Option(
@@ -109,12 +134,22 @@ def convert(
         bool, typer.Option("--no-images", help="Leave the pictures out.")
     ] = False,
 ) -> None:
-    """Convert to EPUB and write a report of uncertain decisions.
+    """Convert PDFs to EPUB.
 
+    Give one book or many: files, or folders whose PDFs are all converted.
     Metadata you don't pass is filled in from the title page and the file
-    name; the report says where each value came from.
+    name; with --report, the report says where each value came from.
     """
-    output = output or source.with_suffix(".epub")
+    books = _find_books(sources)
+    if len(books) > 1:
+        for name, value in (
+            ("--title", title),
+            ("--author", author),
+            ("--isbn", isbn),
+            ("--description", description),
+        ):
+            if value:
+                raise typer.BadParameter(f"{name} is for one book; {len(books)} were given")
     meta = Metadata(
         title=title,
         author=author,
@@ -126,26 +161,123 @@ def convert(
         isbn=isbn,
         description=description,
     )
-
-    if source.suffix.lower() == ".json":
-        result = pipeline.convert_lines(
-            lines_from_json(source.read_text(encoding="utf-8")),
+    tasks = [
+        _Task(
+            source=book,
+            output=out,
             meta=meta,
-            filename=source.stem,
-        )
-    else:
-        result = pipeline.convert(
-            source.read_bytes(),
-            meta=meta,
-            filename=source.stem,
+            report=report,
             cover_page=None if no_cover else cover_page - 1,
             images=not no_images,
         )
+        for book, out in zip(books, _outputs(books, output))
+    ]
 
-    output.write_bytes(result.epub)
-    report_path = output.with_suffix(".report.txt")
-    report_path.write_text(format_report(result.notes), encoding="utf-8")
-    typer.echo(f"Wrote {output} ({len(result.notes)} notes in {report_path})")
+    done: list[_Done] = []
+    for result in _run(tasks, jobs):
+        _echo_done(result)
+        done.append(result)
+
+    failed = sum(1 for d in done if d.error)
+    if len(done) > 1:
+        typer.echo(f"\nConverted {len(done) - failed} of {len(done)} books.")
+    if not report and any(d.notes for d in done if not d.error):
+        typer.echo("Add --report to save the notes to check next to each EPUB.")
+    if failed:
+        raise typer.Exit(1)
+
+
+def _run(tasks: list[_Task], jobs: int) -> Iterator[_Done]:
+    """Results in order, as books finish; several books in parallel processes."""
+    if len(tasks) == 1:
+        yield _convert_one(tasks[0])
+        return
+    workers = min(jobs or os.cpu_count() or 1, len(tasks))
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        yield from pool.map(_convert_one, tasks)
+
+
+def _find_books(sources: list[Path]) -> list[Path]:
+    """The files to convert: files as given, folders by their PDFs."""
+    books: list[Path] = []
+    for source in sources:
+        if source.is_dir():
+            found = sorted(p for p in source.iterdir() if p.suffix.lower() == ".pdf")
+            if not found:
+                raise typer.BadParameter(f"no PDFs in {source}")
+            books += found
+        else:
+            books.append(source)
+    return books
+
+
+def _outputs(books: list[Path], output: Path | None) -> list[Path]:
+    """Where each EPUB goes: next to its PDF, at -o FILE.epub, or in -o FOLDER."""
+    if output is None:
+        return [b.with_suffix(".epub") for b in books]
+    if output.suffix.lower() == ".epub":
+        if len(books) > 1:
+            raise typer.BadParameter(
+                "a FILE.epub is for one book; give a folder for several", param_hint="--output"
+            )
+        return [output]
+    outs = [output / f"{b.stem}.epub" for b in books]
+    if len(set(outs)) < len(outs):
+        raise typer.BadParameter("two books have the same file name", param_hint="--output")
+    output.mkdir(parents=True, exist_ok=True)
+    return outs
+
+
+@dataclass(frozen=True, slots=True)
+class _Task:
+    source: Path
+    output: Path
+    meta: Metadata
+    report: bool
+    cover_page: int | None
+    images: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _Done:
+    task: _Task
+    notes: int = 0
+    error: str | None = None
+
+
+def _convert_one(task: _Task) -> _Done:
+    """Convert one book and write its files. Runs in a worker process."""
+    try:
+        if task.source.suffix.lower() == ".json":
+            result = pipeline.convert_lines(
+                lines_from_json(task.source.read_text(encoding="utf-8")),
+                meta=task.meta,
+                filename=task.source.stem,
+            )
+        else:
+            result = pipeline.convert(
+                task.source.read_bytes(),
+                meta=task.meta,
+                filename=task.source.stem,
+                cover_page=task.cover_page,
+                images=task.images,
+            )
+        task.output.write_bytes(result.epub)
+        if task.report:
+            task.output.with_suffix(".report.txt").write_text(
+                format_report(result.notes), encoding="utf-8"
+            )
+    except Exception as exc:  # one broken PDF shouldn't stop a batch
+        return _Done(task, error=f"{type(exc).__name__}: {exc}")
+    return _Done(task, notes=len(result.notes))
+
+
+def _echo_done(done: _Done) -> None:
+    if done.error:
+        typer.echo(f"✗ {done.task.source}: {done.error}", err=True)
+        return
+    saved = f" in {done.task.output.with_suffix('.report.txt').name}" if done.task.report else ""
+    typer.echo(f"✓ {done.task.output} ({done.notes} notes{saved})")
 
 
 # Style markers shown Markdown-style in `lines` output.
