@@ -18,6 +18,7 @@ from .models import (
     PageImage,
     ParagraphKind,
     RawLine,
+    plain,
 )
 
 
@@ -91,6 +92,30 @@ def _text_chars(lines: list[RawLine]) -> int:
     return sum(len(ln.text.strip()) for ln in lines)
 
 
+# What PyMuPDF puts for a glyph the PDF gives no Unicode for.
+UNMAPPED = "\ufffd"
+
+
+def _unmapped(lines: list[RawLine]) -> list[Note]:
+    """One note for glyphs without a Unicode mapping: text that came out garbled."""
+    hits = [ln for ln in lines if UNMAPPED in ln.text]
+    if not hits:
+        return []
+    pages = sorted({ln.page for ln in hits})
+    sample = ", ".join(str(p + 1) for p in pages[:10]) + (" …" if len(pages) > 10 else "")
+    return [
+        note(
+            hits[0].page,
+            NoteKind.OTHER,
+            "text.unmapped",
+            plain(hits[0].text).strip()[:60],
+            n=sum(ln.text.count(UNMAPPED) for ln in hits),
+            pages=len(pages),
+            sample=sample,
+        )
+    ]
+
+
 # A page with more text than this is part of the book, not just a cover.
 COVER_MAX_CHARS = 400
 
@@ -122,6 +147,7 @@ def convert_lines(
     given.author = (author or given.author or "").strip() or None
     notes: list[Note] = []
 
+    notes += _unmapped(lines)
     lines, n = spacing.join_spaced_lines(lines)
     notes += n
     lines, n = clean.remove_page_furniture(lines)

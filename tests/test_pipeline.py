@@ -222,3 +222,32 @@ def test_cli_explains_a_bad_pdf_without_a_traceback(tmp_path: Path) -> None:
     assert result.exit_code == 1
     assert "not a PDF, or the file is damaged" in plain_output(result.output)
     assert "FileDataError" not in result.output
+
+
+def test_unmapped_glyphs_are_reported() -> None:
+    from geo_pdf2epub.models import RawLine
+    from geo_pdf2epub.pipeline import convert_lines
+
+    def line(page: int, y: float, text: str) -> RawLine:
+        return RawLine(page=page, text=text, x0=72, y0=y, x1=500, y1=y + 12, font_size=11, font="F")
+
+    lines = [line(p, 72 + 14 * i, f"ტექსტი სტრიქონი {p} {i}") for p in range(3) for i in range(5)]
+    lines[7] = line(1, 100, "გა��ფუჭებული �ექსტი")
+    result = convert_lines(lines, title="t")
+    found = [n for n in result.notes if n.key == "text.unmapped"]
+    assert len(found) == 1
+    assert found[0].page == 1
+    assert found[0].decision.startswith("3 characters on 1 page(s)")
+    assert "(pages 2)" in found[0].decision
+
+
+def test_cli_rejects_a_bad_isbn_or_date(tmp_path: Path) -> None:
+    pdf = tmp_path / "book.pdf"
+    pdf.write_bytes(_pdf("ტექსტი " * 20))
+    runner = CliRunner()
+    bad_isbn = runner.invoke(app, ["convert", str(pdf), "--isbn", "978-9941-0-1234-0"])
+    assert bad_isbn.exit_code == 2 and "not a valid ISBN" in plain_output(bad_isbn.output)
+    bad_date = runner.invoke(app, ["convert", str(pdf), "--date", "30.03.2024"])
+    assert bad_date.exit_code == 2 and "2024-03-30" in plain_output(bad_date.output)
+    ok = runner.invoke(app, ["convert", str(pdf), "--isbn", "978-0-306-40615-7", "--date", "2024-03"])
+    assert ok.exit_code == 0, ok.output

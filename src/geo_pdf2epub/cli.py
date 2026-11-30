@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
@@ -13,7 +14,7 @@ from typing import Annotated
 import typer
 
 from . import extract, pipeline
-from .metadata import Metadata
+from .metadata import Metadata, valid_isbn
 from .models import BOLD_OFF, BOLD_ON, ITALIC_OFF, ITALIC_ON, RawLine, lines_from_json, lines_to_json
 from .report import format_report
 
@@ -130,7 +131,11 @@ def convert(
     publisher: Annotated[str | None, typer.Option(rich_help_panel="Metadata")] = None,
     date: Annotated[
         str | None,
-        typer.Option(help="Publication date: 2024 or 2024-03-30.", rich_help_panel="Metadata"),
+        typer.Option(
+            help="Publication date: 2024, 2024-03 or 2024-03-30.",
+            rich_help_panel="Metadata",
+            callback=_check_date,
+        ),
     ] = None,
     isbn: Annotated[
         str | None,
@@ -138,6 +143,7 @@ def convert(
             help="Default: an ISBN printed in the book. Becomes the book's identifier; "
             "without one, a stable id is made from author and title.",
             rich_help_panel="Metadata",
+            callback=_check_isbn,
         ),
     ] = None,
     description: Annotated[str | None, typer.Option(rich_help_panel="Metadata")] = None,
@@ -211,6 +217,23 @@ def convert(
         raise typer.Exit(1)
 
 
+_DATE = re.compile(r"\d{4}(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?)?")
+
+
+def _check_date(value: str | None) -> str | None:
+    """A date as EPUB wants it (W3C format): 2024, 2024-03 or 2024-03-30."""
+    if value is not None and not _DATE.fullmatch(value.strip()):
+        raise typer.BadParameter(f"{value!r}: write it as 2024, 2024-03 or 2024-03-30")
+    return value.strip() if value else value
+
+
+def _check_isbn(value: str | None) -> str | None:
+    """An ISBN-10 or ISBN-13 whose check digit is right: it becomes the book's id."""
+    if value is not None and not valid_isbn(value):
+        raise typer.BadParameter(f"{value!r} is not a valid ISBN (check the digits)")
+    return value
+
+
 def _run(tasks: list[_Task], jobs: int) -> Iterator[_Done]:
     """Results in order, as books finish; several books in parallel processes."""
     if len(tasks) == 1:
@@ -269,6 +292,7 @@ class _Done:
     task: _Task
     notes: int = 0
     error: str | None = None
+    warnings: tuple[str, ...] = ()  # notes worth printing, not just reporting
 
 
 def _convert_one(task: _Task) -> _Done:
@@ -299,7 +323,12 @@ def _convert_one(task: _Task) -> _Done:
         return _Done(task, error=str(exc))
     except Exception as exc:  # one broken PDF shouldn't stop a batch
         return _Done(task, error=f"{type(exc).__name__}: {exc}")
-    return _Done(task, notes=len(result.notes))
+    warnings = tuple(n.decision for n in result.notes if n.key in _WARN)
+    return _Done(task, notes=len(result.notes), warnings=warnings)
+
+
+# Notes about damage the reader would notice: printed, not only reported.
+_WARN = {"text.unmapped"}
 
 
 def _echo_done(done: _Done) -> None:
@@ -307,7 +336,10 @@ def _echo_done(done: _Done) -> None:
         typer.echo(f"✗ {done.task.source}: {done.error}", err=True)
         return
     saved = f" in {done.task.output.with_suffix('.report.txt').name}" if done.task.report else ""
-    typer.echo(f"✓ {done.task.output} ({done.notes} notes{saved})")
+    count = f"{done.notes} note" + ("" if done.notes == 1 else "s")
+    typer.echo(f"✓ {done.task.output} ({count}{saved})")
+    for warning in done.warnings:
+        typer.echo(f"  ! {warning}", err=True)
 
 
 # Style markers shown Markdown-style in `lines` output.

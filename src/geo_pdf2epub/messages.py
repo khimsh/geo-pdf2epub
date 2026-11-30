@@ -221,6 +221,12 @@ MESSAGES: dict[str, dict[Lang, Template]] = {
         "en": "footnote {label} continues from the previous page: joined",
         "ka": "სქოლიო {label} წინა გვერდიდან გრძელდება: შეერთდა",
     },
+    "text.unmapped": {
+        "en": "{n} characters on {pages} page(s) have no Unicode mapping in the PDF "
+        "and show as �: the text there is damaged (pages {sample})",
+        "ka": "{n} სიმბოლოს ({pages} გვერდზე) PDF-ში Unicode შესაბამისობა არ აქვს და "
+        "� ჩანს: იქ ტექსტი დაზიანებულია (გვერდები {sample})",
+    },
     "legacy.fonts": {
         "en": "pre-Unicode Georgian font: text translated to Unicode",
         "ka": "ძველი (Unicode-მდელი) ქართული შრიფტი: ტექსტი Unicode-ში გადავიდა",

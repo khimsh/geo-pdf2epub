@@ -238,7 +238,7 @@ def styled_text(spans: list[dict[str, Any]]) -> str:
 def _make_line(line: dict[str, Any], page: int) -> RawLine | None:
     spans = [s for s in line["spans"] if s["text"]]
     # "�" in the text means a glyph had no Unicode mapping in the PDF;
-    # it's kept so it's visible (a later stage could report it as a Note).
+    # it is kept so it is visible, and pipeline.py reports it.
     text = normalize_text(styled_text(spans))
     if not text.strip():
         return None
