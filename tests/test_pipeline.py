@@ -318,3 +318,16 @@ def test_epub_has_accessibility_metadata(sample_pdf: bytes) -> None:
         sufficient = "textual,visual" if has_pictures else "textual"
         assert f'<meta property="schema:accessModeSufficient">{sufficient}</meta>' in opf
         assert ("სურათებს ტექსტური აღწერა არ აქვს" in opf) == has_pictures
+
+
+def test_cli_says_picture_options_dont_apply_to_json(sample_pdf: bytes, tmp_path: Path) -> None:
+    pdf = tmp_path / "book.pdf"
+    pdf.write_bytes(sample_pdf)
+    runner = CliRunner()
+    lines_json = tmp_path / "book.json"
+    assert runner.invoke(app, ["lines", str(pdf), "--json", str(lines_json)]).exit_code == 0
+    result = runner.invoke(app, ["convert", str(lines_json), "--no-images", "--cover-page", "2"])
+    assert result.exit_code == 0, result.output
+    assert "--cover-page, --no-images ignored for JSON input" in plain_output(result.output)
+    quiet = runner.invoke(app, ["convert", str(lines_json)])
+    assert "ignored" not in quiet.output

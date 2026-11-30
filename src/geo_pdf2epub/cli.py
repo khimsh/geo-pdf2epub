@@ -170,6 +170,22 @@ def convert(
     name; with --report, the report says where each value came from.
     """
     books = _find_books(sources)
+    picture_options = [
+        name
+        for name, given in (
+            ("--cover-page", cover_page != 1),
+            ("--no-cover", no_cover),
+            ("--no-images", no_images),
+        )
+        if given
+    ]
+    if picture_options and any(b.suffix.lower() == ".json" for b in books):
+        # Lines from `lines --json` carry text only: no pages to render.
+        typer.echo(
+            f"Note: {', '.join(picture_options)} ignored for JSON input "
+            "(it has no cover or pictures).",
+            err=True,
+        )
     if len(books) > 1:
         for name, value in (
             ("--title", title),
