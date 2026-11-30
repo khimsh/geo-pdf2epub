@@ -37,8 +37,12 @@ def test_json_round_trip(sample_pdf: bytes) -> None:
 
 
 def test_cover_render(sample_pdf: bytes) -> None:
-    jpeg = render_page_jpeg(sample_pdf, 0, width=400)
+    import pymupdf
+
+    jpeg = render_page_jpeg(sample_pdf, 0, longest=400)
     assert jpeg[:3] == b"\xff\xd8\xff"  # JPEG magic bytes
+    pix = pymupdf.Pixmap(jpeg)
+    assert max(pix.width, pix.height) == 400
 
 
 def test_merge_pieces_of_one_justified_line() -> None:

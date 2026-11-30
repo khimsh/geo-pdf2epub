@@ -362,10 +362,14 @@ def pdf_author(pdf_bytes: bytes) -> str | None:
         return normalize_text(value).strip() or None
 
 
-def render_page_jpeg(pdf_bytes: bytes, page: int, width: int = 1600) -> bytes:
-    """Render a whole page as a JPEG, e.g. for the cover."""
+def render_page_jpeg(pdf_bytes: bytes, page: int, longest: int = 1600) -> bytes:
+    """Render a whole page as a JPEG, e.g. for the cover.
+
+    Its longer side is `longest` pixels: e-reader screens are 1072×1448 to
+    1264×1680, so more only makes the file bigger.
+    """
     with open_pdf(pdf_bytes) as doc:
         p = doc[page]
-        zoom = width / p.rect.width
+        zoom = longest / max(p.rect.width, p.rect.height)
         pix = p.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom))
         return bytes(pix.tobytes(output="jpeg", jpg_quality=85))

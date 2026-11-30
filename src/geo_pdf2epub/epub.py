@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import re
+import zipfile
 from collections.abc import Callable
 from typing import Any
 from html import escape
@@ -217,7 +218,28 @@ def build_epub(
 
     buffer = io.BytesIO()
     epub.write_epub(buffer, book)
-    return buffer.getvalue()
+    return compress(buffer.getvalue())
+
+
+# Image formats that are compressed already: deflating them gains nothing.
+_PACKED = (".jpg", ".jpeg", ".png", ".gif", ".webp")
+
+
+def compress(book: bytes) -> bytes:
+    """The EPUB with its files deflated; `mimetype` stays first and stored.
+
+    ebooklib (0.21) writes every file stored, uncompressed: it gives each
+    its own ZipInfo, which ignores the archive's ZIP_DEFLATED. Georgian
+    text, three bytes a letter in UTF-8, shrinks to about a fifth.
+    """
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(book)) as src, zipfile.ZipFile(out, "w") as dst:
+        for info in src.infolist():
+            stored = info.filename == "mimetype" or info.filename.lower().endswith(_PACKED)
+            entry = zipfile.ZipInfo(info.filename, info.date_time)
+            entry.compress_type = zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED
+            dst.writestr(entry, src.read(info), compresslevel=9)
+    return out.getvalue()
 
 
 # Credit labels on the generated title page, names in the nominative case.

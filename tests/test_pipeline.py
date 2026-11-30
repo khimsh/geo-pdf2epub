@@ -251,3 +251,13 @@ def test_cli_rejects_a_bad_isbn_or_date(tmp_path: Path) -> None:
     assert bad_date.exit_code == 2 and "2024-03-30" in plain_output(bad_date.output)
     ok = runner.invoke(app, ["convert", str(pdf), "--isbn", "978-0-306-40615-7", "--date", "2024-03"])
     assert ok.exit_code == 0, ok.output
+
+
+def test_epub_is_compressed_with_mimetype_first_and_stored(sample_pdf: bytes) -> None:
+    result = convert(sample_pdf, title="t")
+    with zipfile.ZipFile(io.BytesIO(result.epub)) as z:
+        infos = z.infolist()
+    assert infos[0].filename == "mimetype"
+    assert infos[0].compress_type == zipfile.ZIP_STORED
+    chapters = [i for i in infos if i.filename.endswith(".xhtml")]
+    assert chapters and all(i.compress_type == zipfile.ZIP_DEFLATED for i in chapters)
