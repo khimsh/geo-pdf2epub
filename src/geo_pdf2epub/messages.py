@@ -158,6 +158,10 @@ MESSAGES: dict[str, dict[Lang, Template]] = {
         "en": "kept: '{first}-' starts compounds elsewhere ('{example}')",
         "ka": "დეფისი დარჩა: '{first}-' სხვაგანაც იწყებს რთულ სიტყვას ('{example}')",
     },
+    "hyphen.kept_dictionary": {
+        "en": "kept: a known compound (compounds.txt)",
+        "ka": "დეფისი დარჩა: ცნობილი რთული სიტყვაა (compounds.txt)",
+    },
     "hyphen.unseen": {
         "en": "joined {n} splits not seen elsewhere in the book",
         "ka": "{n} გადატანილი სიტყვა შეერთდა (წიგნში სხვაგან არ გვხვდება)",

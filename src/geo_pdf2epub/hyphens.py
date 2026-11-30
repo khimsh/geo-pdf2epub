@@ -12,6 +12,8 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from functools import cache
+from importlib.resources import files
 
 from .messages import note
 from .models import STYLE_CHARS, Note, NoteKind, plain
@@ -46,6 +48,19 @@ def _script(char: str) -> int:
 def _fold(word: str) -> str:
     """Words compared regardless of case: Mtavruli "ᲡᲘᲧᲕᲐᲠᲣᲚᲘ" is "სიყვარული"."""
     return word.lower()
+
+
+@cache
+def known_compounds() -> dict[str, tuple[str, ...]]:
+    """First part -> stems of second parts, from compounds.txt."""
+    found: dict[str, list[str]] = defaultdict(list)
+    text = files(__package__).joinpath("compounds.txt").read_text(encoding="utf-8")
+    for line in text.splitlines():
+        entry = line.split("#", 1)[0].strip()
+        if entry:
+            first, _, stem = _fold(entry).partition("-")
+            found[first].append(stem)
+    return {first: tuple(stems) for first, stems in found.items()}
 
 
 # Reduplications like "ცალ-ცალკე" need a first part this long; shorter ones
@@ -139,6 +154,8 @@ class Dehyphenator:
             )
         if joined:
             return False, None  # clear evidence, nothing to report
+        if (stems := known_compounds().get(x)) and y.startswith(stems):
+            return True, ("hyphen.kept_dictionary", {})
         if len(x) >= MIN_REDUP and y.startswith(x):
             return True, ("hyphen.kept_redup", {})
         # A compound this first part starts elsewhere, with a second part

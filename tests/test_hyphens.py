@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from geo_pdf2epub.hyphens import Dehyphenator
+from geo_pdf2epub.hyphens import Dehyphenator, known_compounds
 from geo_pdf2epub.models import NoteKind
 
 
@@ -102,3 +102,22 @@ def test_latin_split_is_joined() -> None:
 def test_latin_hyphenated_word_is_kept() -> None:
     d = dehyph("a well-known book")
     assert d.join("well-", "known", page=0)[0] == "well-known"
+
+
+def test_known_compound_from_the_word_list_keeps_hyphen() -> None:
+    # "ღამის" alone is a word, but both parts are short: only the list knows.
+    d = dehyph("დღე-ჩიტი", "ღამის")
+    text, note = d.join("მთელი დღე-", "ღამის განმავლობაში", page=0)
+    assert text == "მთელი დღე-ღამის განმავლობაში"
+    assert note is not None and note.decision == "kept: a known compound (compounds.txt)"
+
+
+def test_book_evidence_beats_the_word_list() -> None:
+    d = dehyph("დღეღამის რიტმი")
+    assert d.join("დღე-", "ღამის", page=0)[0] == "დღეღამის"
+
+
+def test_word_list_entries_are_well_formed() -> None:
+    known = known_compounds()
+    assert known["ჭკუა"] == ("გონებ",)
+    assert all(first and all(stems) for first, stems in known.items())
