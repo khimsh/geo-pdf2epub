@@ -80,11 +80,25 @@ def test_far_apart_pieces_stay_separate() -> None:
     assert len(merge_split_lines([left, right])) == 2
 
 
+def _cmap_entries(cmap: str) -> dict[int, int]:
+    """Glyph -> Unicode from a ToUnicode CMap, written as ranges or single entries."""
+    table: dict[int, int] = {}
+    for block in re.findall(r"beginbfrange(.*?)endbfrange", cmap, re.S):
+        for a, b, u in re.findall(r"<(\w+)>\s*<(\w+)>\s*<(\w+)>", block):
+            for k in range(int(a, 16), int(b, 16) + 1):
+                table[k] = int(u, 16) + k - int(a, 16)
+    for block in re.findall(r"beginbfchar(.*?)endbfchar", cmap, re.S):
+        for g, u in re.findall(r"<(\w+)>\s*<(\w+)>", block):
+            table[int(g, 16)] = int(u, 16)
+    return table
+
+
 def _pdf_with_shifted_letters(text: str) -> bytes:
     """A PDF whose ToUnicode table names letters from ს on one too low.
 
     Like a real Shantaram PDF: the font draws "სამხრეთ", the PDF says
-    "რამცრეთ"-ish, and ს and რ both read "რ".
+    "რამცრეთ"-ish, and ს and რ both read "რ". Works with whatever Georgian
+    font the machine has, whichever way PyMuPDF writes its table.
     """
     import pymupdf
 
@@ -103,15 +117,14 @@ def _pdf_with_shifted_letters(text: str) -> bytes:
             continue
         stream = int(value.split()[0])
         cmap = doc.xref_stream(stream).decode()
-        m = re.search(r"<([0-9a-f]{4})> <([0-9a-f]{4})> <10d0>", cmap)
-        assert m, "the font's Mkhedruli range"
-        first, last = int(m.group(1), 16), int(m.group(2), 16)
-        sa = first + 0x10E1 - 0x10D0  # glyph of ს
-        shifted = f"<{first:04x}> <{sa - 1:04x}> <10d0>\n<{sa:04x}> <{last:04x}> <10e0>"
-        cmap = cmap.replace(m.group(0), shifted)
-        n = int(re.search(r"(\d+) beginbfrange", cmap).group(1))  # type: ignore[union-attr]
-        cmap = cmap.replace(f"{n} beginbfrange", f"{n + 1} beginbfrange")
-        doc.update_stream(stream, cmap.encode())
+        table = _cmap_entries(cmap)
+        shifted = {g: u - 1 if 0x10E1 <= u <= 0x10F0 else u for g, u in table.items()}
+        assert shifted != table, "the font has Mkhedruli letters"
+        entries = "\n".join(f"<{g:04x}> <{u:04x}>" for g, u in sorted(shifted.items()))
+        head = cmap[: cmap.index("endcodespacerange") + len("endcodespacerange")]
+        body = f"\n{len(shifted)} beginbfchar\n{entries}\nendbfchar\n"
+        tail = "endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n"
+        doc.update_stream(stream, (head + body + tail).encode())
     return bytes(doc.tobytes())
 
 
