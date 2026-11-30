@@ -162,6 +162,14 @@ def convert(
             help="Keep the PDF's title page instead of making one from the metadata.",
         ),
     ] = False,
+    no_typography: Annotated[
+        bool,
+        typer.Option(
+            "--no-typography",
+            help="Keep punctuation as typed: don't turn _ into –, straight quotes "
+            "into „…“, or fix dash and space slips.",
+        ),
+    ] = False,
 ) -> None:
     """Convert PDFs to EPUB.
 
@@ -216,6 +224,7 @@ def convert(
             cover_page=None if no_cover else cover_page - 1,
             images=not no_images,
             title_page=not no_title_page,
+            typography=not no_typography,
         )
         for book, out in zip(books, _outputs(books, output))
     ]
@@ -328,6 +337,7 @@ class _Task:
     cover_page: int | None
     images: bool
     title_page: bool
+    typography: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -347,6 +357,7 @@ def _convert_one(task: _Task) -> _Done:
                 meta=task.meta,
                 filename=task.source.stem,
                 title_page=task.title_page,
+                typography=task.typography,
             )
         else:
             result = pipeline.convert(
@@ -356,6 +367,7 @@ def _convert_one(task: _Task) -> _Done:
                 cover_page=task.cover_page,
                 images=task.images,
                 title_page=task.title_page,
+                typography=task.typography,
             )
         task.output.write_bytes(result.epub)
         if task.report:

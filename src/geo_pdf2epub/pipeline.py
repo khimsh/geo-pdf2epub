@@ -5,7 +5,18 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 from . import bookmarks as bookmarks_
-from . import chapters, clean, epub, extract, footnotes, metadata, paragraphs, spacing, titlepage
+from . import (
+    chapters,
+    clean,
+    epub,
+    extract,
+    footnotes,
+    metadata,
+    paragraphs,
+    spacing,
+    titlepage,
+    typography as typography_,
+)
 from . import images as images_
 from .metadata import Metadata
 from .messages import note
@@ -41,6 +52,7 @@ def convert(
     cover_page: int | None = 0,
     images: bool = True,
     title_page: bool = True,
+    typography: bool = True,
 ) -> Result:
     """Convert a PDF to EPUB. `cover_page=None` means no cover.
 
@@ -70,6 +82,7 @@ def convert(
         pdf_author=extract.pdf_author(pdf_bytes),
         bookmarks=extract.pdf_bookmarks(pdf_bytes),
         title_page=title_page,
+        typography=typography,
         # The cover page is already the cover.
         images=[img for img in pictures if img.page != cover_page],
         cover_jpeg=(
@@ -136,10 +149,12 @@ def convert_lines(
     images: list[PageImage] | None = None,
     bookmarks: list[Bookmark] | None = None,
     title_page: bool = True,
+    typography: bool = True,
 ) -> Result:
     """Everything after extraction. Usable with lines loaded from JSON.
 
-    `title_page` makes a title page from the metadata and drops the PDF's.
+    `title_page` makes a title page from the metadata and drops the PDF's;
+    `typography` fixes typing leftovers in punctuation (typography.py).
     """
     given = replace(meta) if meta else Metadata()  # the caller's stays as it was
     # File names like "წიგნი .pdf" leave stray spaces (EPUBCheck NCX-004).
@@ -169,6 +184,9 @@ def convert_lines(
     if spots:
         layout = paragraphs.Layout.of([ln for ln in lines if ln.text.strip()])
         paras, pictures, n = images_.place(paras, spots, layout.right - layout.left)
+        notes += n
+    if typography:
+        paras, fns, n = typography_.fix(paras, fns)
         notes += n
     chaps, n = chapters.split_chapters(
         paras,

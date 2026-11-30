@@ -27,6 +27,7 @@ KIND_NAMES: dict[Lang, dict[NoteKind, str]] = {
         NoteKind.METADATA: "მონაცემები",
         NoteKind.VERSE: "ლექსი",
         NoteKind.IMAGE: "სურათი",
+        NoteKind.TYPOGRAPHY: "პუნქტუაცია",
         NoteKind.OTHER: "სხვა",
     },
 }
@@ -226,6 +227,38 @@ MESSAGES: dict[str, dict[Lang, Template]] = {
         "and show as �: the text there is damaged (pages {sample})",
         "ka": "{n} სიმბოლოს ({pages} გვერდზე) PDF-ში Unicode შესაბამისობა არ აქვს და "
         "� ჩანს: იქ ტექსტი დაზიანებულია (გვერდები {sample})",
+    },
+    "typo.underscore_dash": {
+        "en": "{n} × '_' standing for a dash: made '–'",
+        "ka": "{n} × „_“ ტირის ნაცვლად: შეიცვალა „–“-ით",
+    },
+    "typo.figure_dash": {
+        "en": "{n} × figure dash '‒': made '–', which e-reader fonts have",
+        "ka": "{n} × „‒“ (figure dash): შეიცვალა „–“-ით, რომელიც წამკითხველების შრიფტებს აქვს",
+    },
+    "typo.hyphen_dash": {
+        "en": "{n} × hyphen between spaces: made a dash '–'",
+        "ka": "{n} × დეფისი ჰარებს შორის: შეიცვალა ტირით „–“",
+    },
+    "typo.dash_space": {
+        "en": "{n} × dash glued to a word: space added",
+        "ka": "{n} × სიტყვაზე მიწებებული ტირე: ჰარი დაემატა",
+    },
+    "typo.spaces": {
+        "en": "{n} × several spaces between words: made one",
+        "ka": "{n} × რამდენიმე ჰარი სიტყვებს შორის: დარჩა ერთი",
+    },
+    "typo.space_punct": {
+        "en": "{n} × space before punctuation: removed",
+        "ka": "{n} × ჰარი სასვენი ნიშნის წინ: მოშორდა",
+    },
+    "typo.quotes": {
+        "en": "{n} × straight quote '\"': made Georgian „ or “",
+        "ka": "{n} × სწორი ბრჭყალი „\"“: შეიცვალა ქართულით („ ან “)",
+    },
+    "typo.quotes_unsure": {
+        "en": "{n} × straight quote left as it is: can't tell if it opens or closes - check",
+        "ka": "{n} × სწორი ბრჭყალი დარჩა როგორც იყო: ვერ გაირკვა, იხსნება თუ იხურება - გადაამოწმეთ",
     },
     "legacy.fonts": {
         "en": "pre-Unicode Georgian font: text translated to Unicode",

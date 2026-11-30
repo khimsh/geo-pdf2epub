@@ -331,3 +331,15 @@ def test_cli_says_picture_options_dont_apply_to_json(sample_pdf: bytes, tmp_path
     assert "--cover-page, --no-images ignored for JSON input" in plain_output(result.output)
     quiet = runner.invoke(app, ["convert", str(lines_json)])
     assert "ignored" not in quiet.output
+
+
+def test_cli_no_typography_keeps_punctuation_as_typed(tmp_path: Path) -> None:
+    pdf = tmp_path / "book.pdf"
+    pdf.write_bytes(_pdf(*["some text _ more text " * 5] * 2))
+    runner = CliRunner()
+    for flag, expected in (([], "text – more"), (["--no-typography"], "text _ more")):
+        out = tmp_path / "book.epub"
+        result = runner.invoke(app, ["convert", str(pdf), "--no-cover", "-o", str(out), *flag])
+        assert result.exit_code == 0, result.output
+        with zipfile.ZipFile(out) as z:
+            assert expected in all_chapters(z)

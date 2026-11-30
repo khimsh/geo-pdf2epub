@@ -211,6 +211,7 @@ class NoteKind(StrEnum):
     METADATA = "metadata"
     VERSE = "verse"
     IMAGE = "image"
+    TYPOGRAPHY = "typography"
     OTHER = "other"
 
 
