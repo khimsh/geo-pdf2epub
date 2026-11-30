@@ -9,7 +9,16 @@ from dataclasses import replace
 from .clean import body_font_size
 from .hyphens import Dehyphenator
 from .messages import note
-from .models import STYLE_CHARS, Footnote, Note, NoteKind, RawLine, footnote_ref, plain
+from .models import (
+    STYLE_CHARS,
+    Footnote,
+    Note,
+    NoteKind,
+    RawLine,
+    footnote_ref,
+    is_scene_mark,
+    plain,
+)
 
 # Footnote text is at least this much smaller than the body text (points).
 SMALLER_BY = 0.5
@@ -19,22 +28,26 @@ SMALLER_BY = 0.5
 SAME_SIZE = 0.3
 SAME_MARGIN = 3.0
 
-# "9 სიმიტარი – ..." at the start of a footnote line.
-_START = re.compile(r"\s*(\d{1,3})\s+(.*)", re.DOTALL)
+# "9 სიმიტარი – ..." or "* სიმიტარი – ..." at the start of a footnote line.
+# Books that mark footnotes with asterisks count them per page: *, **, ***.
+_START = re.compile(r"\s*(\d{1,3}(?=\s)|\*{1,3})\s*(.*)", re.DOTALL)
 
 
 def _without_label(text: str, label: str) -> str:
     """Footnote text without its leading number, keeping style markers."""
-    return re.sub(rf"^((?:\s|[{STYLE_CHARS}])*){label}\s*", r"\1", text, count=1).strip()
+    return re.sub(
+        rf"^((?:\s|[{STYLE_CHARS}])*){re.escape(label)}\s*", r"\1", text, count=1
+    ).strip()
 
 
 def _marker(label: str) -> re.Pattern[str]:
-    """`label` glued to the end of a word or quote: "სიმიტარი9", "მთაზე“5".
+    """`label` glued to the end of a word or quote: "სიმიტარი9", "მთაზე“5", "მთაზე*".
 
     Style markers may follow it ("ფეხსაცმელი.1" at the end of an italic line).
+    A label is whole: "*" isn't found in "მთაზე**".
     """
     return re.compile(
-        rf"(?<=[^\s\d(\[–—-]){label}(?=[{STYLE_CHARS}]*(?:[\s.,;:!?)»“”\"']|$))"
+        rf"(?<=[^\s\d(\[–—*-]){re.escape(label)}(?=[{STYLE_CHARS}]*(?:[\s.,;:!?)»“”\"']|$))"
     )
 
 
@@ -90,6 +103,8 @@ def extract_footnotes(
             continue
 
         def numbered(i: int) -> bool:
+            if is_scene_mark(lines[i].text):  # "* * *", not a footnote
+                return False
             m = _START.match(plain(lines[i].text))
             return m is not None and any(_marker(m.group(1)).search(out[b].text) for b in body)
 

@@ -173,3 +173,20 @@ def test_small_text_two_pages_later_is_not_a_continuation() -> None:
     kept, fns, _ = extract_footnotes(lines)
     assert [f.text for f in fns] == ["სიმიტარი – მოხრილი"]
     assert kept[-1].text == "ხმალი."
+
+
+def test_asterisk_footnotes() -> None:
+    lines = [
+        *body(0, "შებმული სიმიტარი* და ფეშტემალი**."),
+        line(0, 505, "* მოხრილი ხმალი.", 10.2),
+        line(0, 520, "**სარტყელი.", 10.2),
+    ]
+    kept, fns, _ = extract_footnotes(lines)
+    assert [(f.label, f.text) for f in fns] == [("*", "მოხრილი ხმალი."), ("**", "სარტყელი.")]
+    assert kept[-1].text == f"შებმული სიმიტარი{footnote_ref(1)} და ფეშტემალი{footnote_ref(2)}."
+
+
+def test_scene_mark_at_page_bottom_is_not_an_asterisk_footnote() -> None:
+    lines = [*body(0, "სიტყვა* აქ."), line(0, 520, "* * *", 10.2)]
+    kept, fns, _ = extract_footnotes(lines)
+    assert fns == [] and kept[-1].text == "* * *"
