@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Iterator
-from concurrent.futures import ProcessPoolExecutor
+from collections.abc import Callable, Iterator
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -234,14 +235,35 @@ def _check_isbn(value: str | None) -> str | None:
     return value
 
 
-def _run(tasks: list[_Task], jobs: int) -> Iterator[_Done]:
-    """Results in order, as books finish; several books in parallel processes."""
+def _run(
+    tasks: list[_Task], jobs: int, work: Callable[[_Task], _Done] | None = None
+) -> Iterator[_Done]:
+    """Results as books finish; several books in parallel processes.
+
+    A worker that dies (MuPDF can crash on a damaged PDF) breaks the whole
+    pool, failing every book still in it. Those books are tried again one
+    at a time, each in a process of its own, so only the one that crashes
+    fails. `work` is for tests.
+    """
+    work = work or _convert_one
     if len(tasks) == 1:
-        yield _convert_one(tasks[0])
+        yield work(tasks[0])
         return
     workers = min(jobs or os.cpu_count() or 1, len(tasks))
+    again: list[_Task] = []
     with ProcessPoolExecutor(max_workers=workers) as pool:
-        yield from pool.map(_convert_one, tasks)
+        futures = {pool.submit(work, task): task for task in tasks}
+        for future in as_completed(futures):
+            try:
+                yield future.result()
+            except BrokenProcessPool:
+                again.append(futures[future])
+    for task in sorted(again, key=tasks.index):
+        with ProcessPoolExecutor(max_workers=1) as alone:
+            try:
+                yield alone.submit(work, task).result()
+            except BrokenProcessPool:
+                yield _Done(task, error="the converter crashed on this file (a damaged PDF?)")
 
 
 def _find_books(sources: list[Path]) -> list[Path]:
@@ -255,7 +277,12 @@ def _find_books(sources: list[Path]) -> list[Path]:
             books += found
         else:
             books.append(source)
-    return books
+    # A file given twice (or also inside a given folder) is converted once:
+    # two workers writing one EPUB would race.
+    unique: dict[Path, Path] = {}
+    for book in books:
+        unique.setdefault(book.resolve(), book)
+    return list(unique.values())
 
 
 def _outputs(books: list[Path], output: Path | None) -> list[Path]:

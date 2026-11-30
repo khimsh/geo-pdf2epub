@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import bookmarks as bookmarks_
 from . import chapters, clean, epub, extract, footnotes, metadata, paragraphs, spacing, titlepage
@@ -141,7 +141,7 @@ def convert_lines(
 
     `title_page` makes a title page from the metadata and drops the PDF's.
     """
-    given = meta or Metadata()
+    given = replace(meta) if meta else Metadata()  # the caller's stays as it was
     # File names like "წიგნი .pdf" leave stray spaces (EPUBCheck NCX-004).
     given.title = (title or given.title or "").strip() or None
     given.author = (author or given.author or "").strip() or None

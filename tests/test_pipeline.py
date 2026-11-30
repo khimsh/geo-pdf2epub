@@ -261,3 +261,46 @@ def test_epub_is_compressed_with_mimetype_first_and_stored(sample_pdf: bytes) ->
     assert infos[0].compress_type == zipfile.ZIP_STORED
     chapters = [i for i in infos if i.filename.endswith(".xhtml")]
     assert chapters and all(i.compress_type == zipfile.ZIP_DEFLATED for i in chapters)
+
+
+def test_convert_leaves_the_callers_metadata_alone(sample_pdf: bytes) -> None:
+    from geo_pdf2epub.metadata import Metadata
+
+    meta = Metadata(title=" ზღვის ხმა ")
+    convert(sample_pdf, meta=meta)
+    assert meta.title == " ზღვის ხმა " and meta.author is None
+
+
+def test_cli_converts_a_file_given_twice_once(sample_pdf: bytes, tmp_path: Path) -> None:
+    pdf = tmp_path / "book.pdf"
+    pdf.write_bytes(sample_pdf)
+    result = CliRunner().invoke(app, ["convert", str(pdf), str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    assert result.output.count("✓") == 1
+
+
+def crash_on_bad(task: object) -> object:
+    """Stands in for the converter in a worker: dies hard on bad.pdf."""
+    import os
+
+    from geo_pdf2epub.cli import _Done, _Task
+
+    assert isinstance(task, _Task)
+    if task.source.name == "bad.pdf":
+        os._exit(1)
+    return _Done(task)
+
+
+def test_a_crashing_worker_fails_only_its_own_book(tmp_path: Path) -> None:
+    from geo_pdf2epub.cli import _run, _Task
+    from geo_pdf2epub.metadata import Metadata
+
+    names = ["a.pdf", "bad.pdf", "c.pdf", "d.pdf"]
+    tasks = [
+        _Task(tmp_path / n, tmp_path / f"{n}.epub", Metadata(), False, "ka", 0, True, True)
+        for n in names
+    ]
+    done = {d.task.source.name: d.error for d in _run(tasks, 2, work=crash_on_bad)}  # type: ignore[arg-type]
+    assert set(done) == set(names)
+    assert done["bad.pdf"] is not None and "crashed" in done["bad.pdf"]
+    assert all(done[n] is None for n in names if n != "bad.pdf")
