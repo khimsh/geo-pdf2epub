@@ -29,6 +29,7 @@ from .models import (
     ParagraphKind,
     footnote_ref,
     plain,
+    without_bold,
 )
 
 _CSS = """
@@ -84,7 +85,7 @@ def split_parts(chapter: Chapter, budget: int = PART_BYTES) -> list[Chapter]:
     it. A cut never falls inside a block quote.
     """
     hard = budget * PART_BYTES_MAX // PART_BYTES
-    parts: list[Chapter] = [Chapter(title=chapter.title)]
+    parts: list[Chapter] = [Chapter(title=chapter.title, heading=chapter.heading)]
     size = 0
     for i, p in enumerate(chapter.paragraphs):
         prev = chapter.paragraphs[i - 1] if i else None
@@ -97,7 +98,7 @@ def split_parts(chapter: Chapter, budget: int = PART_BYTES) -> list[Chapter]:
             (size >= budget and p.kind == ParagraphKind.SCENE_BREAK)
             or (size >= hard and p.kind in _CUTTABLE)
         ):
-            parts.append(Chapter(title=chapter.title))
+            parts.append(Chapter(title=chapter.title, heading=chapter.heading))
             size = 0
         parts[-1].paragraphs.append(p)
         size += len(p.text.encode())
@@ -388,9 +389,13 @@ def _chapter_html(
     starts_with_heading = bool(chapter.paragraphs) and (
         chapter.paragraphs[0].kind == ParagraphKind.HEADING
     )
-    parts = [f'<h1 class="part">{escape(c.title)}</h1>' for c in above or []]
+    def title(c: Chapter) -> str:
+        """A chapter's heading as printed (italics kept), else its plain title."""
+        return inline(c.heading) if c.heading else escape(c.title)
+
+    parts = [f'<h1 class="part">{title(c)}</h1>' for c in above or []]
     if not (starts_with_heading or continued):
-        parts.append(f"<h1>{escape(chapter.title)}</h1>")
+        parts.append(f"<h1>{title(chapter)}</h1>")
     in_quote = False
     for paragraph in chapter.paragraphs:
         if paragraph.kind.quoted != in_quote:
@@ -410,8 +415,9 @@ def _chapter_html(
             case ParagraphKind.SCENE_BREAK:
                 parts.append("<hr/>")
             case ParagraphKind.HEADING:
-                # Headings are styled by CSS; PDF bold on them would double up.
-                parts.append(f"<h2>{inline(plain(paragraph.text))}</h2>")
+                # Headings are bold by CSS; PDF bold on them would double up.
+                # Italics stay: a book's title inside a heading, say.
+                parts.append(f"<h2>{inline(without_bold(paragraph.text))}</h2>")
             case ParagraphKind.IMAGE:
                 width = round(100 * (scales or {}).get(paragraph.text, 1.0))
                 parts.append(

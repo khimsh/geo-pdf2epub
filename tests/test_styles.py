@@ -177,3 +177,24 @@ def test_split_slanted_marks_fake_italic_runs() -> None:
 def test_rotated_text_is_never_slanted() -> None:
     parts = split_slanted(raw_span([("ა", 0.3333)]), upright=False)
     assert [p["slanted"] for p in parts] == [False]
+
+
+def test_headings_keep_italics_but_not_bold() -> None:
+    paras = [
+        Paragraph(f"{B0}თავი I. {I0}ოდისეა{I1}{B1}", 0, ParagraphKind.HEADING, font_size=22),
+        Paragraph(f"{B0}ქვესათაური {I0}ლათინურად{I1}{B1}", 0, ParagraphKind.HEADING),
+        Paragraph("ტექსტი.", 0),
+    ]
+    chapters, _ = split_chapters(paras, default_title="წიგნი")
+    chapters[0].paragraphs.append(
+        Paragraph(f"{B0}შუალედი {I0}ბერძნულად{I1}{B1}", 0, ParagraphKind.HEADING)
+    )
+    # The plain title is for the table of contents; a subtitle joins it.
+    assert [c.title for c in chapters] == ["თავი I. ოდისეა. ქვესათაური ლათინურად"]
+    with zipfile.ZipFile(io.BytesIO(build_epub(chapters, title="t"))) as z:
+        page = z.read("EPUB/chapter_001.xhtml").decode()
+        nav = z.read("EPUB/nav.xhtml").decode()
+    assert "<h1>თავი I. <i>ოდისეა</i>. ქვესათაური <i>ლათინურად</i></h1>" in page
+    assert "<h2>შუალედი <i>ბერძნულად</i></h2>" in page
+    assert "<b>" not in page
+    assert ">თავი I. ოდისეა. ქვესათაური ლათინურად<" in nav

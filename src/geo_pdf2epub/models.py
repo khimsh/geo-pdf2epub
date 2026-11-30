@@ -153,6 +153,14 @@ STYLE_CHARS = "\ue010-\ue017"  # for regex character classes
 STYLE_MARK = re.compile(f"[{STYLE_CHARS}]")
 
 
+_BOLD_MARK = re.compile(f"[{BOLD_ON}{BOLD_OFF}]")
+
+
+def without_bold(text: str) -> str:
+    """Text for a heading: bold is the heading's own style, italics stay."""
+    return IMAGE_REF.sub("", _BOLD_MARK.sub("", text))
+
+
 def plain(text: str) -> str:
     """Text without style markers, for matching and comparing."""
     return IMAGE_REF.sub("", STYLE_MARK.sub("", text))
@@ -190,6 +198,9 @@ class Chapter:
     # A chapter with no paragraphs (an act right before its first scene)
     # gets no file of its own.
     level: int = 1
+    # The title as printed, with its italics (style markers), for the
+    # chapter's own heading; `title` is plain, for the table of contents.
+    heading: str = ""
 
 
 class NoteKind(StrEnum):

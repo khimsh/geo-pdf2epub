@@ -19,6 +19,7 @@ from .models import (
     footnote_ref,
     is_chapter_text,
     plain,
+    without_bold,
 )
 
 def _chapter_size(headings: list[Paragraph]) -> float | None:
@@ -128,6 +129,7 @@ def split_chapters(
     front: list[Paragraph] = []
     for p in paragraphs:
         text = " ".join(plain(p.text).split())
+        styled = " ".join(without_bold(p.text).split())
         current = chapters[-1].paragraphs if chapters else front
         if p.kind == ParagraphKind.HEADING and chapters and not current:
             # The rest of a bookmarked title printed on two lines: "რომეო" /
@@ -135,6 +137,7 @@ def split_chapters(
             joined = norm(f"{chapters[-1].title} {text}")
             if any(t == joined or t.startswith(joined + " ") for t in marked):
                 chapters[-1].title = f"{chapters[-1].title} {text}"
+                chapters[-1].heading = f"{chapters[-1].heading} {styled}"
                 keys[-1] = _Key(marked.get(joined, keys[-1].bookmark), keys[-1].rank)
                 continue
         subtitle = (
@@ -146,9 +149,10 @@ def split_chapters(
         )
         if subtitle:
             chapters[-1].title = f"{chapters[-1].title.rstrip('.')}. {text}"
+            chapters[-1].heading = f"{chapters[-1].heading.rstrip('.')}. {styled}"
             continue
         if starts_chapter(p):
-            chapters.append(Chapter(title=text))
+            chapters.append(Chapter(title=text, heading=styled))
             keys.append(_Key(marked.get(norm(text)), _rank(text)))
             continue
         if p.kind == ParagraphKind.SCENE_BREAK and not current:
