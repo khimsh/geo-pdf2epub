@@ -9,7 +9,18 @@ from typing import Any
 import pymupdf
 
 from . import legacy
-from .models import BOLD_OFF, BOLD_ON, ITALIC_OFF, ITALIC_ON, Bookmark, PageImage, RawLine, plain
+from .models import (
+    BOLD_OFF,
+    BOLD_ON,
+    ITALIC_OFF,
+    ITALIC_ON,
+    Bookmark,
+    Crop,
+    Look,
+    PageImage,
+    RawLine,
+    plain,
+)
 
 # PyMuPDF span flag bits
 _FLAG_ITALIC = 1 << 1
@@ -360,6 +371,85 @@ def pdf_author(pdf_bytes: bytes) -> str | None:
     with open_pdf(pdf_bytes) as doc:
         value = (doc.metadata or {}).get("author") or ""
         return normalize_text(value).strip() or None
+
+
+# Around a highlight, this much of the page is shown above and below
+# (points): three or four lines of context.
+CROP_MARGIN = 50.0
+# Crops are rendered at this zoom (1.6 = 115 dpi): sharp on screen, and a
+# book with 150 notes stays a few MB.
+CROP_ZOOM = 1.6
+# Pages whose text wasn't found are shown whole, at this zoom.
+PAGE_ZOOM = 1.1
+
+
+def review_crops(pdf_bytes: bytes, looks: list[Look | None]) -> list[Crop | None]:
+    """For each Look, a picture of the PDF lines it's about, highlighted.
+
+    Text is searched as printed, hyphens and all (no dehyphenation), so
+    "და-" is found at the end of its line. A Look whose text isn't on its
+    page gets the whole page, unmarked; None gets None.
+    """
+    crops: list[Crop | None] = []
+    with open_pdf(pdf_bytes) as doc:
+        for look in looks:
+            if look is None or not 0 <= look.page < doc.page_count:
+                crops.append(None)
+                continue
+            crops.append(_crop(doc[look.page], look))
+    return crops
+
+
+def _crop(page: pymupdf.Page, look: Look) -> Crop:
+    hits: list[pymupdf.Rect] = []
+    # The anchor as printed; without its line-end hyphen (set in another
+    # font, it may not be found together with the letters); else the
+    # near text on its own.
+    for term in dict.fromkeys((look.anchor, look.anchor.rstrip("-"), look.near)):
+        if term.strip() and (hits := page.search_for(term, flags=0)):
+            break
+    marks: list[pymupdf.Rect] = []
+    if hits:
+        near = page.search_for(look.near, flags=0) if look.near.strip() else []
+        # "ნელ" is also the start of "ნელა": the anchor is another word.
+        hits = [h for h in hits if not any(h.intersects(n) for n in near)] or hits
+
+        def gap(hit: pymupdf.Rect, n: pymupdf.Rect) -> float:
+            """How far `n` is from `hit`; a line below at least, when `below`."""
+            if look.below and n.y0 < hit.y0 + hit.height / 2:
+                return float("inf")
+            return abs(n.y0 - hit.y0)
+
+        def distance(hit: pymupdf.Rect) -> float:
+            return min((gap(hit, n) for n in near), default=float("inf"))
+
+        best = min(hits, key=distance) if near else hits[0]
+        marks = [best]
+        if near:
+            closest = min(near, key=lambda n: gap(best, n))
+            if gap(best, closest) <= 3 * best.height and closest != best:
+                marks.append(closest)
+    if not marks:
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(PAGE_ZOOM, PAGE_ZOOM))
+        missed = bool(look.anchor.strip())
+        return Crop(jpeg=bytes(pix.tobytes("jpeg", jpg_quality=60)), missed=missed)
+    top = max(page.rect.y0, min(m.y0 for m in marks) - CROP_MARGIN)
+    bottom = min(page.rect.y1, max(m.y1 for m in marks) + CROP_MARGIN)
+    clip = pymupdf.Rect(page.rect.x0, top, page.rect.x1, bottom)
+    # Grey: a crop is about text, and grey JPEGs are a third the size.
+    pix = page.get_pixmap(
+        matrix=pymupdf.Matrix(CROP_ZOOM, CROP_ZOOM), clip=clip, colorspace=pymupdf.csGRAY
+    )
+    boxes = tuple(
+        (
+            (m.x0 - clip.x0) / clip.width,
+            (m.y0 - clip.y0) / clip.height,
+            (m.x1 - clip.x0) / clip.width,
+            (m.y1 - clip.y0) / clip.height,
+        )
+        for m in marks
+    )
+    return Crop(jpeg=bytes(pix.tobytes("jpeg", jpg_quality=65)), boxes=boxes)
 
 
 def render_page_jpeg(pdf_bytes: bytes, page: int, longest: int = 1600) -> bytes:

@@ -18,12 +18,14 @@ from . import (
     typography as typography_,
 )
 from . import images as images_
+from . import review as review_
 from .metadata import Metadata
 from .messages import note
 from .models import (
     IMAGE_REF,
     Bookmark,
     Chapter,
+    Crop,
     Note,
     NoteKind,
     PageImage,
@@ -103,6 +105,16 @@ MIN_CHARS_PER_PAGE = 10
 
 def _text_chars(lines: list[RawLine]) -> int:
     return sum(len(ln.text.strip()) for ln in lines)
+
+
+def review(result: Result, pdf_bytes: bytes | None = None, lang: str = "ka") -> str:
+    """The review page for a converted book (review.py), with PDF crops when
+    the PDF is given."""
+    looks = review_.looks(result.notes)
+    crops: list[Crop | None] = (
+        extract.review_crops(pdf_bytes, looks) if pdf_bytes else [None] * len(looks)
+    )
+    return review_.render(result.notes, crops, result.chapters, result.metadata, lang)
 
 
 # What PyMuPDF puts for a glyph the PDF gives no Unicode for.

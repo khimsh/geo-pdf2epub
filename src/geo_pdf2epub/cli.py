@@ -80,9 +80,19 @@ def convert(
             help="Also save the uncertain decisions as NAME.report.txt next to each EPUB.",
         ),
     ] = False,
+    review: Annotated[
+        bool,
+        typer.Option(
+            "--review",
+            help="Also save NAME.review.html next to each EPUB: every uncertain "
+            "decision with the PDF lines and the EPUB text side by side.",
+        ),
+    ] = False,
     report_lang: Annotated[
         ReportLang,
-        typer.Option("--report-lang", help="Language of the report: Georgian or English."),
+        typer.Option(
+            "--report-lang", help="Language of the report and review page: Georgian or English."
+        ),
     ] = ReportLang.KA,
     jobs: Annotated[
         int,
@@ -220,6 +230,7 @@ def convert(
             output=out,
             meta=meta,
             report=report,
+            review=review,
             report_lang=report_lang.value,
             cover_page=None if no_cover else cover_page - 1,
             images=not no_images,
@@ -237,8 +248,11 @@ def convert(
     failed = sum(1 for d in done if d.error)
     if len(done) > 1:
         typer.echo(f"\nConverted {len(done) - failed} of {len(done)} books.")
-    if not report and any(d.notes for d in done if not d.error):
-        typer.echo("Add --report to save the notes to check next to each EPUB.")
+    if not (report or review) and any(d.notes for d in done if not d.error):
+        typer.echo(
+            "Add --review to see the notes to check next to the PDF "
+            "(or --report for a text file)."
+        )
     if failed:
         raise typer.Exit(1)
 
@@ -338,6 +352,7 @@ class _Task:
     images: bool
     title_page: bool
     typography: bool = True
+    review: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -351,6 +366,7 @@ class _Done:
 def _convert_one(task: _Task) -> _Done:
     """Convert one book and write its files. Runs in a worker process."""
     try:
+        pdf: bytes | None = None
         if task.source.suffix.lower() == ".json":
             result = pipeline.convert_lines(
                 lines_from_json(task.source.read_text(encoding="utf-8")),
@@ -360,8 +376,9 @@ def _convert_one(task: _Task) -> _Done:
                 typography=task.typography,
             )
         else:
+            pdf = task.source.read_bytes()
             result = pipeline.convert(
-                task.source.read_bytes(),
+                pdf,
                 meta=task.meta,
                 filename=task.source.stem,
                 cover_page=task.cover_page,
@@ -373,6 +390,10 @@ def _convert_one(task: _Task) -> _Done:
         if task.report:
             task.output.with_suffix(".report.txt").write_text(
                 format_report(result.notes, task.report_lang), encoding="utf-8"
+            )
+        if task.review:
+            task.output.with_suffix(".review.html").write_text(
+                pipeline.review(result, pdf, task.report_lang), encoding="utf-8"
             )
     except extract.PdfError as exc:  # explained for the user, no type name needed
         return _Done(task, error=str(exc))
@@ -390,7 +411,12 @@ def _echo_done(done: _Done) -> None:
     if done.error:
         typer.echo(f"✗ {done.task.source}: {done.error}", err=True)
         return
-    saved = f" in {done.task.output.with_suffix('.report.txt').name}" if done.task.report else ""
+    files = [
+        done.task.output.with_suffix(suffix).name
+        for suffix, wanted in ((".review.html", done.task.review), (".report.txt", done.task.report))
+        if wanted
+    ]
+    saved = f" in {' and '.join(files)}" if files else ""
     count = f"{done.notes} note" + ("" if done.notes == 1 else "s")
     typer.echo(f"✓ {done.task.output} ({count}{saved})")
     for warning in done.warnings:

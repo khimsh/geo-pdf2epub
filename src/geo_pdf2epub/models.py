@@ -123,6 +123,34 @@ class Footnote:
     page: int
 
 
+@dataclass(frozen=True, slots=True)
+class Crop:
+    """A strip of a PDF page for the review page, around what a note is about.
+
+    `boxes` are the highlighted spots as (x0, y0, x1, y1) shares of the
+    image's width and height. Without boxes it's the whole page; `missed`
+    says that's because the text wasn't found, not by design (a picture).
+    """
+
+    jpeg: bytes = field(repr=False)
+    boxes: tuple[tuple[float, float, float, float], ...] = ()
+    missed: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Look:
+    """Where to look on a page: `anchor` is highlighted; when `near` is
+    given, the anchor hit with a `near` hit just around it wins, and that
+    one is highlighted too ("და-" at a line end, "დუმდა" below it).
+    `below`: the near text must be on a later line (a word split by a line
+    break), not beside the anchor ("ნელ-ნელა" on one line is another spot)."""
+
+    page: int
+    anchor: str
+    near: str = ""
+    below: bool = False
+
+
 # Private-use characters: never in real text, not letters, survive joining.
 _REF_OPEN, _REF_CLOSE = "\ue000", "\ue001"
 FOOTNOTE_REF = re.compile(f"{_REF_OPEN}(\\d+){_REF_CLOSE}")
