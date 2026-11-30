@@ -148,6 +148,8 @@ def build_epub(
             book.add_metadata("DC", field, value)
     if cover_jpeg:
         book.set_cover("cover.jpg", cover_jpeg)
+    for prop, value in accessibility(has_images=bool(images)):
+        book.add_metadata(None, "meta", value, {"property": prop})
 
     scales: dict[str, float] = {}
     for img in images or []:
@@ -241,6 +243,31 @@ def compress(book: bytes) -> bytes:
             entry.compress_type = zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED
             dst.writestr(entry, src.read(info), compresslevel=9)
     return out.getvalue()
+
+
+def accessibility(has_images: bool) -> list[tuple[str, str]]:
+    """EPUB Accessibility discovery metadata: what a reader can rely on.
+
+    Reading systems and stores show it, and the European Accessibility Act
+    asks for it. It claims only what's true of every converted book; no
+    conformance is claimed, since pictures have no text descriptions.
+    """
+    summary = (
+        "PDF-იდან გადაყვანილი ტექსტი: სათაურები, სარჩევი და სქოლიოების ბმულები "
+        "მონიშნულია, კითხვის რიგი PDF-ისაა."
+    )
+    if has_images:
+        summary += " სურათებს ტექსტური აღწერა არ აქვს."
+    return [
+        ("schema:accessMode", "textual"),
+        *([("schema:accessMode", "visual")] if has_images else []),
+        ("schema:accessModeSufficient", "textual,visual" if has_images else "textual"),
+        ("schema:accessibilityFeature", "structuralNavigation"),
+        ("schema:accessibilityFeature", "tableOfContents"),
+        ("schema:accessibilityFeature", "readingOrder"),
+        ("schema:accessibilityHazard", "none"),
+        ("schema:accessibilitySummary", summary),
+    ]
 
 
 # Credit labels on the generated title page, names in the nominative case.
@@ -369,7 +396,7 @@ def _chapter_html(
             label, target = targets.get(fid, ("?", file))
             href = f"#fn{fid}" if target == file else f"{target}#fn{fid}"
             return (
-                f'<a class="noteref" epub:type="noteref" id="fnref{fid}" '
+                f'<a class="noteref" epub:type="noteref" role="doc-noteref" id="fnref{fid}" '
                 f'href="{href}"><sup>{escape(label)}</sup></a>'
             )
 
@@ -437,7 +464,7 @@ def _chapter_html(
         parts.append('<section class="footnotes" epub:type="footnotes">')
         for fn in chapter.footnotes:
             parts.append(
-                f'<aside epub:type="footnote" id="fn{fn.id}"><p>'
+                f'<aside epub:type="footnote" role="doc-footnote" id="fn{fn.id}"><p>'
                 f'<a href="#fnref{fn.id}">{escape(fn.label)}</a> {inline(fn.text)}'
                 "</p></aside>"
             )

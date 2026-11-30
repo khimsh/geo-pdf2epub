@@ -304,3 +304,17 @@ def test_a_crashing_worker_fails_only_its_own_book(tmp_path: Path) -> None:
     assert set(done) == set(names)
     assert done["bad.pdf"] is not None and "crashed" in done["bad.pdf"]
     assert all(done[n] is None for n in names if n != "bad.pdf")
+
+
+def test_epub_has_accessibility_metadata(sample_pdf: bytes) -> None:
+    for images in (True, False):
+        result = convert(sample_pdf, title="t", images=images)
+        with zipfile.ZipFile(io.BytesIO(result.epub)) as z:
+            opf = z.read("EPUB/content.opf").decode()
+            has_pictures = any("/images/" in n for n in z.namelist())
+        assert '<meta property="schema:accessMode">textual</meta>' in opf
+        assert '<meta property="schema:accessibilityHazard">none</meta>' in opf
+        assert '<meta property="schema:accessibilityFeature">tableOfContents</meta>' in opf
+        sufficient = "textual,visual" if has_pictures else "textual"
+        assert f'<meta property="schema:accessModeSufficient">{sufficient}</meta>' in opf
+        assert ("სურათებს ტექსტური აღწერა არ აქვს" in opf) == has_pictures

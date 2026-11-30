@@ -91,10 +91,10 @@ def test_epub_renders_noteref_and_footnote() -> None:
     with zipfile.ZipFile(io.BytesIO(result.epub)) as z:
         html = z.read("EPUB/chapter_001.xhtml").decode()
     assert (
-        'სიმიტარი<a class="noteref" epub:type="noteref" id="fnref1" href="#fn1">'
+        'სიმიტარი<a class="noteref" epub:type="noteref" role="doc-noteref" id="fnref1" href="#fn1">'
         "<sup>9</sup></a> და" in html
     )
-    assert '<aside epub:type="footnote" id="fn1">' in html
+    assert '<aside epub:type="footnote" role="doc-footnote" id="fn1">' in html
     assert "სიმიტარი – მოხრილი ხმალი." in html
     assert "" not in html
 
