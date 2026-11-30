@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from dataclasses import replace
 from typing import Any
@@ -79,20 +80,122 @@ def page_count(pdf_bytes: bytes) -> int:
         return int(doc.page_count)
 
 
-def extract_lines(pdf_bytes: bytes, pages: list[int] | None = None) -> list[RawLine]:
+def extract_lines(
+    pdf_bytes: bytes, pages: list[int] | None = None, fixed: Counter[str] | None = None
+) -> list[RawLine]:
     """Return every text line in reading order (page, then top to bottom).
 
-    `pages` limits extraction to those 0-based page indexes.
+    `pages` limits extraction to those 0-based page indexes. Letters read
+    from a font's own table instead of the PDF's broken one (GlyphFixer)
+    are counted per font in `fixed`.
     """
     lines: list[RawLine] = []
     with open_pdf(pdf_bytes) as doc:
+        fixer = GlyphFixer(doc)
         indexes = pages if pages is not None else range(doc.page_count)
         for index in indexes:
-            lines.extend(_page_lines(doc[index], index))
+            page = doc[index]
+            lines.extend(_page_lines(page, index, fixer.page(page)))
+        if fixed is not None:
+            fixed.update(fixer.fixed)
     return lines
 
 
-def _page_lines(page: pymupdf.Page, index: int) -> list[RawLine]:
+# Georgian letters (Mkhedruli) a font's own table is checked for.
+_MKHEDRULI = range(0x10D0, 0x10F1)
+# A font whose own table agrees with the PDF on this many Georgian
+# letters of a page is trusted from then on, and not traced again.
+_TRUST_AFTER = 50
+
+# A letter's position on the page, to match glyph traces with "rawdict".
+Origin = tuple[float, float]
+
+
+def _font_key(name: str) -> str:
+    """A font name as both listings agree on: ".SF Georgian Regular" in the
+    font list is ".SFGeorgian-Regular" in a glyph trace."""
+    return re.sub(r"[^a-z0-9]", "", name.split("+", 1)[-1].lower())
+
+
+def _origin(x: float, y: float) -> Origin:
+    return (round(x, 1), round(y, 1))
+
+
+class GlyphFixer:
+    """Georgian letters as the font draws them, where the PDF says otherwise.
+
+    A PDF tells which letter each glyph is in its ToUnicode table, and some
+    tools write it wrong: in a Shantaram PDF set in BPG Glaho, 12 letters
+    are shifted ("სამხრეთ" comes out "რამცრეთ"; ს and რ both read "რ"). The
+    font file inside the PDF has its own table, glyph -> letter, which is
+    right. Where the two disagree and both are Mkhedruli letters, the
+    font's letter is used. Pre-Unicode fonts (AcadNusx...) have no
+    Georgian in their own table, so they're left to legacy.py.
+
+    A font is checked on the first page it draws enough Georgian on; if it
+    agrees there, its pages aren't traced again.
+    """
+
+    def __init__(self, doc: pymupdf.Document) -> None:
+        self.doc = doc
+        self.letters: dict[int, dict[int, str]] = {}  # font xref -> glyph -> letter
+        self.trusted: set[str] = set()  # font names that agreed
+        self.fixed: Counter[str] = Counter()  # font name -> letters fixed
+
+    def _letters(self, xref: int) -> dict[int, str]:
+        if xref not in self.letters:
+            table: dict[int, str] = {}
+            try:
+                buffer = self.doc.extract_font(xref)[3]
+                font = pymupdf.Font(fontbuffer=buffer) if buffer else None
+            except Exception:  # MuPDF's errors aren't RuntimeErrors
+                font = None
+            for cp in _MKHEDRULI if font else ():
+                if glyph := font.has_glyph(cp):  # type: ignore[union-attr]
+                    table.setdefault(glyph, chr(cp))
+            self.letters[xref] = table
+        return self.letters[xref]
+
+    def page(self, page: pymupdf.Page) -> dict[Origin, str]:
+        """Letter fixes for one page, by position; empty when nothing's wrong."""
+        tables: dict[str, dict[int, str]] = {}
+        for xref, *_, basefont, _name, _enc in page.get_fonts():
+            name = _font_key(basefont)
+            table = self._letters(xref)
+            if not table or name in self.trusted:
+                continue
+            if name in tables and tables[name] != table:
+                tables[name] = {}  # two subsets of one name: can't tell them apart
+            else:
+                tables.setdefault(name, table)
+        tables = {n: t for n, t in tables.items() if t}
+        if not tables:
+            return {}
+        fixes: dict[Origin, str] = {}
+        agreed: Counter[str] = Counter()
+        wrong: set[str] = set()
+        for span in page.get_texttrace():
+            name = _font_key(span["font"])
+            own = tables.get(name)
+            if own is None:
+                continue
+            for code, glyph, (x, y), _ in span["chars"]:
+                shown, drawn = chr(code), own.get(glyph)
+                if drawn is None or not 0x10D0 <= code < 0x10F1:
+                    continue
+                if shown == drawn:
+                    agreed[name] += 1
+                else:
+                    fixes[_origin(x, y)] = drawn
+                    self.fixed[span["font"]] += 1
+                    wrong.add(name)
+        self.trusted |= {n for n, k in agreed.items() if k >= _TRUST_AFTER and n not in wrong}
+        return fixes
+
+
+def _page_lines(
+    page: pymupdf.Page, index: int, fixes: dict[Origin, str] | None = None
+) -> list[RawLine]:
     # "rawdict" has per-character boxes, needed to see slanted (fake italic) text.
     data: dict[str, Any] = page.get_text("rawdict", sort=True)
     result: list[RawLine] = []
@@ -101,7 +204,9 @@ def _page_lines(page: pymupdf.Page, index: int) -> list[RawLine]:
             continue
         for line in block["lines"]:
             upright = tuple(line["dir"]) == (1.0, 0.0)
-            spans = [part for s in line["spans"] for part in split_slanted(s, upright)]
+            spans = [
+                part for s in line["spans"] for part in split_slanted(s, upright, fixes or {})
+            ]
             raw = _make_line({"bbox": line["bbox"], "spans": spans}, index)
             if raw is not None:
                 result.append(raw)
@@ -181,15 +286,20 @@ def char_slant(char: dict[str, Any], span: dict[str, Any]) -> float:
     return float((char["origin"][0] - char["bbox"][0]) / depth)
 
 
-def split_slanted(span: dict[str, Any], upright: bool = True) -> list[dict[str, Any]]:
+def split_slanted(
+    span: dict[str, Any], upright: bool = True, fixes: dict[Origin, str] | None = None
+) -> list[dict[str, Any]]:
     """Turn a rawdict span into "dict"-style spans, split where slant changes.
 
     Each part gets "text" and a "slanted" flag; spaces join the run they're in.
+    `fixes` are letters by position from GlyphFixer.
     """
     parts: list[dict[str, Any]] = []
     table = legacy.table_for(span["font"]) or {}  # pre-Unicode Georgian font
     for char in span["chars"]:
         c: str = table.get(char["c"], char["c"])
+        if fixes:
+            c = fixes.get(_origin(*char["origin"]), c)
         slanted = upright and not c.isspace() and char_slant(char, span) >= _MIN_SLANT
         if parts and (c.isspace() or parts[-1]["slanted"] == slanted):
             parts[-1]["text"] += c

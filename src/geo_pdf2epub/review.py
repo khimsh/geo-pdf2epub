@@ -70,6 +70,7 @@ _NO_EPUB_SPOT = {
 
 # Notes about the whole book: no one page to show, the decision says it all.
 _BOOK_WIDE = {
+    "text.font_table",
     "bookmarks",
     "footnote.linked",
     "chapters.none",

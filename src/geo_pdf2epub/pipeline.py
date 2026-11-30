@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, replace
 
 from . import bookmarks as bookmarks_
@@ -65,7 +66,8 @@ def convert(
     pages = extract.page_count(pdf_bytes)
     if cover_page is not None and not 0 <= cover_page < pages:
         raise extract.PdfError(f"cover page {cover_page + 1} is past the end: the PDF has {pages} pages")
-    lines = extract.extract_lines(pdf_bytes)
+    fixed: Counter[str] = Counter()
+    lines = extract.extract_lines(pdf_bytes, fixed=fixed)
     if _text_chars(lines) < MIN_CHARS_PER_PAGE * pages:
         raise extract.PdfError(
             "the PDF has (almost) no text: probably scanned page images, which need OCR first"
@@ -95,6 +97,8 @@ def convert(
     )
     if fonts := extract.legacy_fonts(pdf_bytes):
         result.notes.insert(0, note(0, NoteKind.OTHER, "legacy.fonts", ", ".join(fonts)))
+    for font, n in fixed.items():
+        result.notes.insert(0, note(0, NoteKind.OTHER, "text.font_table", font, n=n))
     return result
 
 

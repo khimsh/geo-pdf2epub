@@ -260,6 +260,12 @@ MESSAGES: dict[str, dict[Lang, Template]] = {
         "en": "{n} × straight quote left as it is: can't tell if it opens or closes - check",
         "ka": "{n} × სწორი ბრჭყალი დარჩა როგორც იყო: ვერ გაირკვა, იხსნება თუ იხურება - გადაამოწმეთ",
     },
+    "text.font_table": {
+        "en": "the PDF names {n} letters of this font wrongly (სამხრეთ read as რამცრეთ): "
+        "read from the font itself instead",
+        "ka": "PDF ამ შრიფტის {n} ასოს არასწორად აღნიშნავს (სამხრეთ იკითხება როგორც "
+        "რამცრეთ): ასოები თავად შრიფტიდან წაიკითხა",
+    },
     "legacy.fonts": {
         "en": "pre-Unicode Georgian font: text translated to Unicode",
         "ka": "ძველი (Unicode-მდელი) ქართული შრიფტი: ტექსტი Unicode-ში გადავიდა",
