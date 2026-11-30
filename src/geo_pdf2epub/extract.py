@@ -48,8 +48,24 @@ def normalize_text(text: str) -> str:
     return text.translate(_NORMALIZE)
 
 
+class PdfError(Exception):
+    """A PDF that can't be converted; the message says why, for the user."""
+
+
 def open_pdf(pdf_bytes: bytes) -> pymupdf.Document:
-    return pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    try:
+        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    except Exception as exc:  # MuPDF's errors aren't RuntimeErrors
+        raise PdfError("not a PDF, or the file is damaged") from exc
+    if doc.needs_pass:
+        doc.close()
+        raise PdfError("the PDF is password-protected; remove the password first")
+    return doc
+
+
+def page_count(pdf_bytes: bytes) -> int:
+    with open_pdf(pdf_bytes) as doc:
+        return int(doc.page_count)
 
 
 def extract_lines(pdf_bytes: bytes, pages: list[int] | None = None) -> list[RawLine]:

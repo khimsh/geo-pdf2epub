@@ -16,7 +16,15 @@ from dataclasses import dataclass, field
 from .messages import note
 from .models import STYLE_CHARS, Note, NoteKind, plain
 
-LETTER = "ა-ჺ"  # Mkhedruli
+# Letters of the scripts a Georgian book is set in. A split is only joined
+# within one script: "XX-" / "ე" (20th) is a number with an ending, not a word.
+_SCRIPTS = (
+    "ა-ჺჼ-ჿᲐ-ᲺᲽ-Ჿ",  # Georgian: Mkhedruli and Mtavruli capitals
+    "A-Za-zÀ-ÖØ-öø-ÿ",  # Latin
+    "Ѐ-ӿ",  # Cyrillic
+)
+LETTER = "".join(_SCRIPTS)
+_SCRIPT_RES = [re.compile(f"[{chars}]") for chars in _SCRIPTS]
 _WORD = re.compile(rf"[{LETTER}]+(?:-[{LETTER}]+)*")
 _TAIL = re.compile(rf"([{LETTER}]+(?:-[{LETTER}]+)*)[-‐]$")  # "... არასო-"
 _HEAD = re.compile(rf"[{LETTER}]+(?:-[{LETTER}]+)*")  # "დეს ..."
@@ -29,9 +37,22 @@ HYPHENS = ("-", SOFT_HYPHEN, "‐")
 _TRAILING_STYLE = re.compile(f"[{STYLE_CHARS}]+$")
 _LEADING_STYLE = re.compile(f"^[{STYLE_CHARS}]+")
 
+
+
+def _script(char: str) -> int:
+    return next((n for n, r in enumerate(_SCRIPT_RES) if r.match(char)), -1)
+
+
+def _fold(word: str) -> str:
+    """Words compared regardless of case: Mtavruli "ᲡᲘᲧᲕᲐᲠᲣᲚᲘ" is "სიყვარული"."""
+    return word.lower()
+
+
 # Reduplications like "ცალ-ცალკე" need a first part this long; shorter ones
 # are usually syllables ("გო-გონა", "ნა-ნახი").
 MIN_REDUP = 3
+# Both parts this long for a compound known only from its parts being words.
+MIN_COMPOUND_PART = 5
 
 
 def breaks_word(text: str, nxt: str) -> bool:
@@ -62,7 +83,7 @@ class Dehyphenator:
                 words = words[:-1]
             if i > 0 and breaks_word(texts[i - 1], text):
                 words = words[1:]
-            self.counts.update(words)
+            self.counts.update(_fold(w) for w in words)
         for word in self.counts:
             first, sep, rest = word.partition("-")
             if sep:
@@ -98,6 +119,8 @@ class Dehyphenator:
             # Not letters on both sides ("XX-" / "ე"): keep the hyphen as is.
             return text, "", nxt, None
         x, y = tail.group(1), head.group(0)
+        if _script(x[-1]) != _script(y[0]):
+            return text, "", nxt, None  # "XX-" / "ე": not one word
         keep, why = self._decide(x, y)
         if keep is None:
             self.unseen.append((page, f"{x}-{y}"))
@@ -107,6 +130,7 @@ class Dehyphenator:
 
     def _decide(self, x: str, y: str) -> tuple[bool | None, tuple[str, dict[str, object]] | None]:
         """(keep hyphen?, note message key and values). keep=None: no evidence."""
+        x, y = _fold(x), _fold(y)
         hyph, joined = self.counts[f"{x}-{y}"], self.counts[x + y]
         if hyph > joined:
             return True, (
@@ -117,8 +141,14 @@ class Dehyphenator:
             return False, None  # clear evidence, nothing to report
         if len(x) >= MIN_REDUP and y.startswith(x):
             return True, ("hyphen.kept_redup", {})
+        # A compound this first part starts elsewhere, with a second part
+        # that begins the same way ("ციხე-კოშკი" for "ციხე-|კოშკისკენ"), or
+        # that is a word of its own when both parts are long
+        # ("სამხრეთ-|დასავლეთით"). Short parts that are words are usually
+        # one word split: "და-|დუმდა", "ახალ-|ზე", "მამა-|კაცზე".
         seconds = self.compounds.get(x, set())
-        if seconds and (self.counts[y] or any(s[:4] == y[:4] for s in seconds)):
+        long_parts = min(len(x), len(y)) >= MIN_COMPOUND_PART
+        if seconds and (any(s[:4] == y[:4] for s in seconds) or long_parts and self.counts[y]):
             example = sorted(seconds)[0]
             return True, ("hyphen.kept_compound", {"first": x, "example": f"{x}-{example}"})
         return None, None

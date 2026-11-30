@@ -43,6 +43,9 @@ def lines(
         raw = extract.extract_lines(pdf.read_bytes(), pages)
     except IndexError:
         raise typer.BadParameter("page number out of range", param_hint="--page")
+    except extract.PdfError as exc:
+        typer.echo(f"✗ {pdf}: {exc}", err=True)
+        raise typer.Exit(1)
     typer.echo(format_lines(raw))
     if json_out:
         json_out.write_text(lines_to_json(raw), encoding="utf-8")
@@ -81,7 +84,9 @@ def convert(
     ] = ReportLang.KA,
     jobs: Annotated[
         int,
-        typer.Option("--jobs", "-j", help="Books converted at once. Default: one per CPU."),
+        typer.Option(
+            "--jobs", "-j", min=0, help="Books converted at once. Default: one per CPU."
+        ),
     ] = 0,
     title: Annotated[
         str | None,
@@ -137,7 +142,7 @@ def convert(
     ] = None,
     description: Annotated[str | None, typer.Option(rich_help_panel="Metadata")] = None,
     cover_page: Annotated[
-        int, typer.Option(help="1-based page rendered as the cover.")
+        int, typer.Option(min=1, help="1-based page rendered as the cover.")
     ] = 1,
     no_cover: Annotated[bool, typer.Option("--no-cover")] = False,
     no_images: Annotated[
@@ -290,6 +295,8 @@ def _convert_one(task: _Task) -> _Done:
             task.output.with_suffix(".report.txt").write_text(
                 format_report(result.notes, task.report_lang), encoding="utf-8"
             )
+    except extract.PdfError as exc:  # explained for the user, no type name needed
+        return _Done(task, error=str(exc))
     except Exception as exc:  # one broken PDF shouldn't stop a batch
         return _Done(task, error=f"{type(exc).__name__}: {exc}")
     return _Done(task, notes=len(result.notes))

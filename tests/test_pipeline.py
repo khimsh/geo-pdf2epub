@@ -5,9 +5,11 @@ import re
 import zipfile
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from geo_pdf2epub.cli import app
+from geo_pdf2epub.extract import PdfError
 from geo_pdf2epub.models import Note, NoteKind
 from geo_pdf2epub.pipeline import convert
 from geo_pdf2epub.report import format_report
@@ -172,3 +174,51 @@ def test_first_page_with_story_text_is_not_dropped_as_a_cover() -> None:
     story = [*cover, *(row(0, "როცა ალანა და ოსირისი მიმზერენ, მათ თვალებში") for _ in range(12))]
     assert _is_cover(cover, 0)
     assert not _is_cover(story, 0)
+
+
+def _pdf(*texts: str, password: str | None = None) -> bytes:
+    import pymupdf
+
+    doc = pymupdf.open()
+    for text in texts:
+        doc.new_page().insert_text((72, 72), text)
+    if password:
+        return bytes(doc.tobytes(encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw=password, owner_pw=password))
+    return bytes(doc.tobytes())
+
+
+def test_scanned_pdf_is_refused() -> None:
+    with pytest.raises(PdfError, match="no text"):
+        convert(_pdf("", "", ""))
+
+
+def test_password_protected_pdf_is_refused() -> None:
+    with pytest.raises(PdfError, match="password"):
+        convert(_pdf("hello world " * 5, password="x"))
+
+
+def test_damaged_pdf_is_refused() -> None:
+    with pytest.raises(PdfError, match="not a PDF"):
+        convert(b"nope")
+
+
+def test_cover_page_past_the_end_is_refused(sample_pdf: bytes) -> None:
+    with pytest.raises(PdfError, match="past the end"):
+        convert(sample_pdf, cover_page=999)
+
+
+def test_cli_rejects_cover_page_zero_and_negative_jobs(tmp_path: Path) -> None:
+    pdf = tmp_path / "book.pdf"
+    pdf.write_bytes(_pdf("ტექსტი " * 20))
+    runner = CliRunner()
+    assert runner.invoke(app, ["convert", str(pdf), "--cover-page", "0"]).exit_code == 2
+    assert runner.invoke(app, ["convert", str(pdf), str(pdf), "-j", "-1"]).exit_code == 2
+
+
+def test_cli_explains_a_bad_pdf_without_a_traceback(tmp_path: Path) -> None:
+    pdf = tmp_path / "book.pdf"
+    pdf.write_bytes(b"nope")
+    result = CliRunner().invoke(app, ["convert", str(pdf)])
+    assert result.exit_code == 1
+    assert "not a PDF, or the file is damaged" in plain_output(result.output)
+    assert "FileDataError" not in result.output

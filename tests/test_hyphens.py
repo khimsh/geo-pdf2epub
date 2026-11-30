@@ -80,3 +80,25 @@ def test_soft_hyphen_always_joins() -> None:
 
 def test_non_georgian_break_keeps_hyphen() -> None:
     assert dehyph().join("XX-", "ე საუკუნე", page=0)[0] == "XX-ე საუკუნე"
+
+
+def test_short_parts_that_are_words_are_joined() -> None:
+    # "და-" starts "და-ძმა", and "დუმდა" is a word, but "დადუმდა" is one word.
+    d = dehyph("და-ძმა იყვნენ", "ის დუმდა")
+    assert d.join("ბოლოს და-", "დუმდა.", page=0)[0] == "ბოლოს დადუმდა."
+    d = dehyph("ახალ-ახალი სიტყვები", "ზე")
+    assert d.join("ახალ-", "ზე ფიქრობდა", page=0)[0] == "ახალზე ფიქრობდა"
+
+
+def test_mtavruli_split_is_joined_using_lowercase_evidence() -> None:
+    d = dehyph("ის სიყვარული იყო")
+    assert d.join("ᲡᲘᲧᲕᲐ-", "ᲠᲣᲚᲘ", page=0)[0] == "ᲡᲘᲧᲕᲐᲠᲣᲚᲘ"
+
+
+def test_latin_split_is_joined() -> None:
+    assert dehyph().join("William Shake-", "speare", page=0)[0] == "William Shakespeare"
+
+
+def test_latin_hyphenated_word_is_kept() -> None:
+    d = dehyph("a well-known book")
+    assert d.join("well-", "known", page=0)[0] == "well-known"

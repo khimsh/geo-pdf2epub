@@ -47,7 +47,14 @@ def convert(
     metadata is taken from the title page or `filename` (a file stem like
     "Author - Title").
     """
+    pages = extract.page_count(pdf_bytes)
+    if cover_page is not None and not 0 <= cover_page < pages:
+        raise extract.PdfError(f"cover page {cover_page + 1} is past the end: the PDF has {pages} pages")
     lines = extract.extract_lines(pdf_bytes)
+    if _text_chars(lines) < MIN_CHARS_PER_PAGE * pages:
+        raise extract.PdfError(
+            "the PDF has (almost) no text: probably scanned page images, which need OCR first"
+        )
     if cover_page is not None and _is_cover(lines, cover_page):
         # A cover's text (title, author, publisher) is in the picture; a
         # first page that starts the book keeps its text and is still shown.
@@ -75,12 +82,21 @@ def convert(
     return result
 
 
+# Fewer characters per page than this on average: there's no text to convert.
+# A picture book still has a sentence or two per page.
+MIN_CHARS_PER_PAGE = 10
+
+
+def _text_chars(lines: list[RawLine]) -> int:
+    return sum(len(ln.text.strip()) for ln in lines)
+
+
 # A page with more text than this is part of the book, not just a cover.
 COVER_MAX_CHARS = 400
 
 
 def _is_cover(lines: list[RawLine], page: int) -> bool:
-    return sum(len(ln.text.strip()) for ln in lines if ln.page == page) <= COVER_MAX_CHARS
+    return _text_chars([ln for ln in lines if ln.page == page]) <= COVER_MAX_CHARS
 
 
 def convert_lines(
