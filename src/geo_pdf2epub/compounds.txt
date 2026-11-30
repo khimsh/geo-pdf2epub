@@ -1,11 +1,36 @@
-# Compounds written with a hyphen, for line breaks the book itself gives no
-# evidence about (hyphens.py). Words the book shows whole always win.
+# Words for line breaks the book itself gives no evidence about (hyphens.py).
+# Words the book shows elsewhere, whole or hyphenated, always win.
+# Lowercase Mkhedruli, one per line.
 #
-# One per line: the first part, a hyphen, and the start of the second part,
-# lowercase Mkhedruli. The second part is a stem because it inflects
-# ("დღე-ღამ" covers დღე-ღამე, დღე-ღამის, დღე-ღამით), so keep it long enough
-# not to start any single word: "დედ-მამ" would also keep "დედ-|მამიშვილი",
+# With a hyphen: a compound written with one. The first part, a hyphen, and
+# the start of the second part, which is a stem because it inflects
+# ("დღე-ღამ" covers დღე-ღამე, დღე-ღამის, დღე-ღამით). Keep it long enough not
+# to start any single word: "დედ-მამ" would also keep "დედ-|მამიშვილი",
 # which is one word.
+#
+# Without a hyphen: the start of a word written as one, though it looks
+# like a repeated word ("ბულბულ" for ბულ-|ბულს -> ბულბულს).
+
+# Compounds
 დღე-ღამ
 ჭკუა-გონებ
 ლუკმა-პურ
+ტუჩ-პირ
+ადი-ჩადი
+მიყარ-მოყარ
+კუთხე-კუნჭულ
+ნადირ-ფრინველ
+გაცვლა-გამოცვლ
+გილ-გალად  # Gil-galad (Tolkien)
+
+# Numbers given out by twos, threes: "ორ-ორად", "სამ-სამი"
+ორ-ორ
+სამ-სამ
+ოთხ-ოთხ
+
+# Written as one word
+ბულბულ
+ლაქლაქ
+ფუსფუს
+ბუყბუყ
+ღამღამობ

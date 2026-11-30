@@ -51,16 +51,36 @@ def _fold(word: str) -> str:
 
 
 @cache
-def known_compounds() -> dict[str, tuple[str, ...]]:
-    """First part -> stems of second parts, from compounds.txt."""
+def _word_list() -> tuple[dict[str, tuple[str, ...]], tuple[str, ...]]:
+    """compounds.txt: hyphenated compounds (first part -> stems of second
+    parts) and stems of words written as one."""
     found: dict[str, list[str]] = defaultdict(list)
+    whole: list[str] = []
     text = files(__package__).joinpath("compounds.txt").read_text(encoding="utf-8")
     for line in text.splitlines():
-        entry = line.split("#", 1)[0].strip()
-        if entry:
-            first, _, stem = _fold(entry).partition("-")
+        entry = _fold(line.split("#", 1)[0].strip())
+        if "-" in entry:
+            first, _, stem = entry.partition("-")
             found[first].append(stem)
-    return {first: tuple(stems) for first, stems in found.items()}
+        elif entry:
+            whole.append(entry)
+    return {first: tuple(stems) for first, stems in found.items()}, tuple(whole)
+
+
+def known_compounds() -> dict[str, tuple[str, ...]]:
+    """First part -> stems of second parts of hyphenated compounds."""
+    return _word_list()[0]
+
+
+def known_whole() -> tuple[str, ...]:
+    """Stems of words written as one, though they look like repetitions."""
+    return _word_list()[1]
+
+
+# Particles written after a hyphen: "იქნება-მეთქი", "მოვალ-თქო" (quoting).
+PARTICLES = ("მეთქი", "თქო")
+# Vowels a stem drops when it repeats inflected: "ხტუნვა-ხტუნვით".
+_STEM_VOWELS = "აეიოუ"
 
 
 # Reduplications like "ცალ-ცალკე" need a first part this long; shorter ones
@@ -75,6 +95,14 @@ def breaks_word(text: str, nxt: str) -> bool:
     return text.endswith(HYPHENS) or (
         _LEADING.match(nxt) is not None and _ENDS_IN_LETTER.search(text) is not None
     )
+
+
+def _repeats(x: str, y: str) -> bool:
+    """A repeated word: "ცალ-ცალკე", or "ხტუნვა-ხტუნვით" (its last vowel dropped)."""
+    if len(x) >= MIN_REDUP and y.startswith(x):
+        return True
+    stem = x[:-1]
+    return len(stem) >= MIN_COMPOUND_PART - 1 and x[-1] in _STEM_VOWELS and y.startswith(stem)
 
 
 @dataclass(slots=True)
@@ -154,9 +182,13 @@ class Dehyphenator:
             )
         if joined:
             return False, None  # clear evidence, nothing to report
+        if (whole := known_whole()) and (x + y).startswith(whole):
+            return False, ("hyphen.joined_dictionary", {"joined": x + y})
+        if y in PARTICLES:
+            return True, ("hyphen.kept_particle", {"particle": y})
         if (stems := known_compounds().get(x)) and y.startswith(stems):
             return True, ("hyphen.kept_dictionary", {})
-        if len(x) >= MIN_REDUP and y.startswith(x):
+        if _repeats(x, y):
             return True, ("hyphen.kept_redup", {})
         # A compound this first part starts elsewhere, with a second part
         # that begins the same way ("ციხე-კოშკი" for "ციხე-|კოშკისკენ"), or

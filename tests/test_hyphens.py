@@ -121,3 +121,33 @@ def test_word_list_entries_are_well_formed() -> None:
     known = known_compounds()
     assert known["ჭკუა"] == ("გონებ",)
     assert all(first and all(stems) for first, stems in known.items())
+
+
+def test_word_list_entry_without_hyphen_is_written_as_one() -> None:
+    # "ბულ-|ბულს" looks like a repeated word, but ბულბული is one word.
+    text, note = dehyph().join("მღეროდა ბულ-", "ბულს", page=0)
+    assert text == "მღეროდა ბულბულს"
+    assert note is not None and note.decision == "joined: 'ბულბულს' is written as one word (compounds.txt)"
+    # The book's own evidence still wins.
+    assert dehyph("ბულ-ბულს ბულ-ბულს").join("ბულ-", "ბულს", page=0)[0] == "ბულ-ბულს"
+
+
+def test_quoting_particles_keep_their_hyphen() -> None:
+    assert dehyph().join("იქნება-", "მეთქი", page=0)[0] == "იქნება-მეთქი"
+    assert dehyph().join("მოვალ-", "თქო", page=0)[0] == "მოვალ-თქო"
+
+
+def test_repeated_word_with_its_last_vowel_dropped() -> None:
+    text, note = dehyph().join("ხტუნვა-", "ხტუნვით მიდიოდა", page=0)
+    assert text == "ხტუნვა-ხტუნვით მიდიოდა"
+    assert note is not None and note.decision == "kept: reduplication"
+    # A short stem isn't enough: "გო-|გონა" stays one word.
+    assert dehyph().join("გო-", "გონა", page=0)[0] == "გოგონა"
+
+
+def test_word_list_reads_both_kinds_of_entries() -> None:
+    from geo_pdf2epub.hyphens import known_whole
+
+    assert "ბულბულ" in known_whole()
+    assert known_compounds()["ორ"] == ("ორ",)
+    assert all("-" not in w and " " not in w for w in known_whole())

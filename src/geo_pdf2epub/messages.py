@@ -163,6 +163,14 @@ MESSAGES: dict[str, dict[Lang, Template]] = {
         "en": "kept: a known compound (compounds.txt)",
         "ka": "დეფისი დარჩა: ცნობილი რთული სიტყვაა (compounds.txt)",
     },
+    "hyphen.joined_dictionary": {
+        "en": "joined: '{joined}' is written as one word (compounds.txt)",
+        "ka": "შეერთდა: '{joined}' ერთ სიტყვად იწერება (compounds.txt)",
+    },
+    "hyphen.kept_particle": {
+        "en": "kept: '-{particle}' is always written with a hyphen",
+        "ka": "დეფისი დარჩა: '-{particle}' ყოველთვის დეფისით იწერება",
+    },
     "hyphen.unseen": {
         "en": "joined {n} splits not seen elsewhere in the book",
         "ka": "{n} გადატანილი სიტყვა შეერთდა (წიგნში სხვაგან არ გვხვდება)",
