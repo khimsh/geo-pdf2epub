@@ -13,6 +13,7 @@ look on each note's page, extract.review_crops renders those spots, and
 from __future__ import annotations
 
 import base64
+import json
 import re
 from dataclasses import dataclass, fields
 from html import escape
@@ -322,7 +323,8 @@ def render(
         chips="".join(chips),
         hide_checked=escape(t["hide_checked"]),
         cards=body,
-        key=escape(f"geo-pdf2epub:{meta.identifier()}"),
+        # A JS string inside <script>: HTML escaping doesn't apply there.
+        key=json.dumps(f"geo-pdf2epub:{meta.identifier()}").replace("<", "\\u003c"),
     )
 
 
@@ -330,6 +332,7 @@ _PAGE = """<!doctype html>
 <html lang="{lang}">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title} · {heading}</title>
 <style>
@@ -407,7 +410,7 @@ mark {{ background: var(--mark); color: inherit; padding: 0 .1em; border-radius:
 </main>
 <script>
 (() => {{
-  const KEY = "{key}";
+  const KEY = {key};
   let done = {{}};
   try {{ done = JSON.parse(localStorage.getItem(KEY) || "{{}}"); }} catch (e) {{}}
   const save = () => {{ try {{ localStorage.setItem(KEY, JSON.stringify(done)); }} catch (e) {{}} }};

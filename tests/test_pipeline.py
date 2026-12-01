@@ -343,3 +343,11 @@ def test_cli_no_typography_keeps_punctuation_as_typed(tmp_path: Path) -> None:
         assert result.exit_code == 0, result.output
         with zipfile.ZipFile(out) as z:
             assert expected in all_chapters(z)
+
+
+def test_version_is_the_installed_one() -> None:
+    from importlib.metadata import version
+
+    result = CliRunner().invoke(app, ["--version"])
+    assert result.exit_code == 0
+    assert result.output == f"geo-pdf2epub {version('geo-pdf2epub')}\n"

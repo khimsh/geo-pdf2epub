@@ -1,0 +1,16 @@
+# Proposes updates to the pinned GitHub Actions as pull requests to dev.
+# Python packages are updated by hand (`uv lock --upgrade`), since
+# constraints.txt has to be regenerated with them; CI's weekly audit says
+# when that's urgent.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

@@ -9,6 +9,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
 from enum import StrEnum
+from importlib.metadata import version
 from pathlib import Path
 from typing import Annotated
 
@@ -25,6 +26,22 @@ class ReportLang(StrEnum):
 
 
 app = typer.Typer(no_args_is_help=True, help="Convert Georgian PDFs to clean EPUBs.")
+
+
+def _show_version(value: bool) -> None:
+    if value:
+        typer.echo(f"geo-pdf2epub {version('geo-pdf2epub')}")
+        raise typer.Exit()
+
+
+@app.callback()
+def _main(
+    _version: Annotated[
+        bool,
+        typer.Option("--version", callback=_show_version, is_eager=True, help="Show the version."),
+    ] = False,
+) -> None:
+    """Convert Georgian PDFs to clean EPUBs."""
 
 
 @app.command()
