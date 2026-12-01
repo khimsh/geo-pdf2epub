@@ -91,6 +91,17 @@ def test_card_ids_are_stable_and_escaped() -> None:
     assert 'data-id="2|para.unindented_top|ის თქვა: &quot;კი&quot;"' in html
 
 
+def test_page_loads_nothing_and_book_text_cannot_run_code() -> None:
+    """Book text comes from an untrusted PDF and the page opens in a browser."""
+    evil = '</script><script>alert(1)</script><img src="https://x.test/a">'
+    meta = Metadata(title=evil, author=evil, isbn=None)
+    html = render([note(1, NoteKind.OTHER, "para.unindented_top", evil)], [None], [], meta)
+    # Only the page's own inline style and script, and data: pictures, run.
+    assert "default-src 'none'; img-src data:;" in html
+    assert html.count("<script>") == 1 and "alert(1)</script>" not in html
+    assert 'src="https://' not in html
+
+
 def test_cli_writes_the_review_page(sample_pdf: bytes, tmp_path: Path) -> None:
     pdf = tmp_path / "book.pdf"
     pdf.write_bytes(sample_pdf)

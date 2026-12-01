@@ -47,12 +47,15 @@ PDF ქაღალდისთვისაა აწყობილი: ყო�
 curl -LsSf https://astral.sh/uv/install.sh | sh    # ან: brew install uv
 # Windows: powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
 
-uv tool install git+https://github.com/khimsh/geo-pdf2epub
+uv tool install git+https://github.com/khimsh/geo-pdf2epub \
+  -c https://raw.githubusercontent.com/khimsh/geo-pdf2epub/main/constraints.txt
 geo-pdf2epub convert "ავტორი - სათაური.pdf"        # EPUB PDF-ის გვერდით
 geo-pdf2epub convert წიგნები/ -o epub/ --review     # მთელი საქაღალდე, გადასამოწმებელი გვერდით
 ```
 
-განახლება: `uv tool upgrade geo-pdf2epub`. ყველა პარამეტრი:
+`-c …constraints.txt` აყენებს იმ ვერსიებს, რომლებიც შემოწმებულია (იხ.
+[უსაფრთხოება](#უსაფრთხოება)). განახლება: იგივე ბრძანება `--reinstall`-ით.
+ყველა პარამეტრი:
 `geo-pdf2epub convert --help` ან [ქვემოთ](#დამატებითი-პარამეტრები).
 
 ### ნაბიჯ-ნაბიჯ
@@ -89,10 +92,10 @@ powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | ie
 
 #### 3. დააყენეთ geo-pdf2epub
 
-ეს ბრძანება ორივე სისტემაზე ერთნაირია:
+ეს ბრძანება ორივე სისტემაზე ერთნაირია (ერთ სტრიქონად დააკოპირეთ):
 
 ```bash
-uv tool install https://github.com/khimsh/geo-pdf2epub/archive/refs/heads/main.zip
+uv tool install https://github.com/khimsh/geo-pdf2epub/archive/refs/heads/main.zip -c https://raw.githubusercontent.com/khimsh/geo-pdf2epub/main/constraints.txt
 ```
 
 პირველად ამას ერთი-ორი წუთი სჭირდება. ბოლოს დაიწერება
@@ -176,12 +179,26 @@ EPUB ფაილი PDF-ის გვერდით, იმავე საქ
 გაუშვით, ბოლოში `--reinstall`-ით:
 
 ```bash
-uv tool install --reinstall https://github.com/khimsh/geo-pdf2epub/archive/refs/heads/main.zip
+uv tool install --reinstall https://github.com/khimsh/geo-pdf2epub/archive/refs/heads/main.zip -c https://raw.githubusercontent.com/khimsh/geo-pdf2epub/main/constraints.txt
 ```
 
-(`git+…`-ით დაყენებულს `uv tool upgrade geo-pdf2epub` ანახლებს.)
+`uv tool upgrade geo-pdf2epub` არ გამოიყენოთ: ის `constraints.txt`-ს
+ვერ ხედავს და დამხმარე პროგრამების ახალ, შეუმოწმებელ ვერსიებს დააყენებს.
 
 წაშლა: `uv tool uninstall geo-pdf2epub`.
+
+## უსაფრთხოება
+
+- პროგრამა მხოლოდ თქვენს კომპიუტერზე მუშაობს: წიგნებს ინტერნეტში არსად
+  აგზავნის.
+- geo-pdf2epub სხვა პროგრამებს (ბიბლიოთეკებს) იყენებს, მაგალითად PDF-ის
+  წასაკითხად. `constraints.txt`-ში მათი ზუსტი, შემოწმებული ვერსიები წერია,
+  და uv სწორედ მათ აყენებს. გამოქვეყნებულ ვერსიას ვერავინ შეცვლის, ასე რომ
+  ახალი, შესაძლოა საშიში ვერსია თქვენთან თავისით ვერ მოხვდება.
+- ყოველ კვირას GitHub ამოწმებს, ხომ არ გამოჩნდა ამ ვერსიებში ცნობილი
+  ხარვეზი.
+- `.review.html` გვერდი ინტერნეტიდან არაფერს ტვირთავს, და PDF-ის ტექსტს
+  მასში კოდად გაშვება არ შეუძლია.
 
 ## დამატებითი პარამეტრები
 
@@ -232,9 +249,20 @@ uv run mypy       # ტიპების შემოწმება
   `apt install fonts-noto-core fonts-dejavu-core`).
 - თუ `epubcheck` დაყენებულია (`brew install epubcheck`), ტესტები შედეგის
   ვალიდურობასაც ამოწმებს.
-- GitHub-ზე ყოველი push-ისა და pull request-ის დროს ტესტები და ტიპების
-  შემოწმება ავტომატურად ეშვება (`.github/workflows/ci.yml`), შრიფტითა და
-  EPUBCheck-ით.
+- სამუშაო `dev` ბრანჩზე მიდის. `main`-ში მხოლოდ გამოშვებული ვერსიებია
+  (მომხმარებლები იქიდან აყენებენ): ცვლილება იქ მხოლოდ `dev`-დან pull
+  request-ით შედის, როცა ტესტები გაივლის. მანამდე `pyproject.toml`-ში
+  `version` გაზარდეთ; შერწყმის შემდეგ `vX.Y.Z` ტეგი და GitHub-ის
+  release თავისით იქმნება (`.github/workflows/release.yml`).
+- GitHub-ზე ყოველი push-ისა და pull request-ის დროს (და ყოველ კვირას)
+  ავტომატურად ეშვება ტესტები, ტიპების შემოწმება და დამოკიდებულებების
+  ცნობილი ხარვეზების შემოწმება (`uv audit`), შრიფტითა და EPUBCheck-ით
+  (`.github/workflows/ci.yml`).
+- `uv.lock`-ის შეცვლის შემდეგ (მაგ. `uv lock --upgrade`) `constraints.txt`
+  განაახლეთ, თორემ CI ჩავარდება:
+  `uv export --locked --no-dev --no-emit-project --no-hashes -o constraints.txt`.
+- GitHub Actions კონკრეტულ commit-ებზეა მიბმული; განახლებებს Dependabot
+  `dev`-ში სთავაზობს.
 - PDF, EPUB ფაილები და `samples/` საქაღალდე git-ში არ ინახება. საავტორო
   უფლებით დაცული წიგნები რეპოზიტორიაში არ დაამატოთ.
 - კოდის შეცვლის შემდეგ `samples/`-ში არსებული წიგნები გადაამოწმეთ:
