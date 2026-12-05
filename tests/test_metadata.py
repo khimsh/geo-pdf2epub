@@ -106,6 +106,27 @@ def test_chapter_start_page_is_not_a_title_page() -> None:
     assert find_title_page([*page, *body_page(1)]) is None
 
 
+
+def epigraph_page(page: int) -> list[RawLine]:
+    """Correspondent: "* * *" in 20pt over a Joan Didion passage in 14pt."""
+    return [
+        line(page, 213, "* * *", 20),
+        line(page, 255, "ის, რაც საკუთარ თავს მოვუტანე, მხოლოდ ჩემია, თუმცა,", 14),
+        line(page, 276, "სულის სიმშვიდეს დიდად ვერ უწოდებს ადამიანი ჩვენი უმრავლე-", 14),
+        line(page, 297, "სობა თითქოს არ ცხოვრობს დრამატულად, მაგრამ საბოლოოდ,", 14),
+        line(page, 318, "მაინც აღმოჩნდება, რომ ბევრ თავისებურებას და სულიერ ომს გა-", 14),
+        line(page, 339, "დაურჩა.", 14),
+        line(page, 378, "ჯოან დიდიონი,"),
+    ]
+
+
+def test_ornament_and_epigraph_are_not_a_title_page() -> None:
+    lines = [*epigraph_page(0), *body_page(1)]
+    assert find_title_page(lines) is None
+    meta, _ = resolve(lines, Metadata(), "ვირჯინია ევანსი – კორესპონდენტი")
+    assert (meta.title, meta.author) == ("კორესპონდენტი", "ვირჯინია ევანსი")
+
+
 # --- resolve ----------------------------------------------------------------
 
 

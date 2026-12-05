@@ -79,3 +79,25 @@ def test_plain_thavi_without_a_numeral_is_text() -> None:
     lines += body(0, lines[-1].y0 + STEP, 10)
     paras, _ = build_paragraphs(lines)
     assert "heading" not in [p.kind.value for p in paras]
+
+
+
+def test_long_passage_in_large_type_is_an_epigraph_with_its_source() -> None:
+    # Correspondent: a centered 14pt passage, its source in body type under it.
+    passage = [
+        "ის, რაც საკუთარ თავს მოვუტანე, მხოლოდ ჩემია, თუმცა,",
+        "სულის სიმშვიდეს დიდად ვერ უწოდებს ადამიანი ჩვენი უმრავლე-",
+        "სობა თითქოს არ ცხოვრობს დრამატულად, მაგრამ საბოლოოდ,",
+        "მაინც აღმოჩნდება, რომ ბევრ თავისებურებას და სულიერ ომს გა-",
+    ]
+    lines = [row(1, 255 + 21 * k, t, x0=40 + 25 * (k == 0), x1=380, size=14.0)
+             for k, t in enumerate(passage)]
+    lines.append(row(1, 339, "დაურჩა.", x0=188, x1=237, size=14.0))
+    lines.append(row(1, 378, "ჯოან დიდიონი,", x0=184, x1=257))
+    lines.append(row(1, 396, "„დილით, სამოცი წლის შემდეგ,“", x0=145, x1=297))
+    paras, _ = build_paragraphs([*body(0, 37, 25), *lines, *body(2, 37, 25)])
+    kinds = [(p.kind.value, p.text[:12]) for p in paras if p.page == 1]
+    assert kinds == [
+        ("quote", "ის, რაც საკუ"), ("attribution", "ჯოან დიდიონი"), ("attribution", "„დილით, სამო"),
+    ]
+    assert "უმრავლესობა" in paras[[p.page for p in paras].index(1)].text

@@ -23,6 +23,11 @@ TITLE_PAGE_WITHIN = 3
 TITLE_PAGE_MAX_LINES = 10
 # Lines this much larger than the body text are title-page headings.
 HEADING_SIZE = 1.5
+# A title or a name is shorter than this (in words); longer large type is an
+# epigraph or a dedication, set big on a page of its own.
+TITLE_MAX_WORDS = 15
+
+_LETTER = re.compile(r"[^\W\d_]")
 
 # "როჯერ ზელაზნი - სინათლის მეუფე" (hyphen or dash with spaces around it).
 _FILENAME_SPLIT = re.compile(r"\s+[-–—]\s+")
@@ -140,11 +145,19 @@ def find_title_page(lines: list[RawLine]) -> TitlePage | None:
         for ln in page_lines:
             if ln.font_size >= body + HEADING_SIZE:
                 by_size[round(ln.font_size, 1)].append(plain(ln.text).strip())
-        if not by_size:
+        # Not a title: an ornament ("* * *") or a passage of text.
+        headings = [
+            text
+            for size in sorted(by_size, reverse=True)
+            if (text := " ".join(by_size[size]))
+            and _LETTER.search(text)
+            and len(text.split()) < TITLE_MAX_WORDS
+        ]
+        if not headings:
             continue
         return TitlePage(
             page=page,
-            headings=[" ".join(by_size[size]) for size in sorted(by_size, reverse=True)],
+            headings=headings,
             texts=[plain(ln.text).strip() for ln in page_lines],
         )
     return None

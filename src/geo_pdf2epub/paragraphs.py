@@ -50,6 +50,10 @@ TITLE_SIZE = 0.5
 # A centered line sits at least this fraction of the text width clear of
 # each margin (see Layout.centered).
 CENTERED_INSET = 0.15
+# Large type this long (in words) is an epigraph, not a title (see
+# large_epigraphs); attribution lines under it, at most this many.
+EPIGRAPH_MIN_WORDS = 15
+ATTRIBUTION_MAX_LINES = 4
 # Font sizes this much smaller are epigraphs and quotes (see quotes.py).
 QUOTE_SIZE = 0.5
 
@@ -299,6 +303,54 @@ def chapter_titles(lines: list[RawLine], layout: Layout) -> set[int]:
     return found
 
 
+def large_epigraphs(lines: list[RawLine], layout: Layout) -> tuple[set[int], set[int]]:
+    """Indexes of epigraph lines set in large type, and of their attributions.
+
+    Some books set an epigraph bigger than the text, on a page of its own
+    (Correspondent: a Joan Didion passage in 14pt). By size it would be a
+    heading; a run of heading-size lines on one page that holds a whole
+    sentence of `EPIGRAPH_MIN_WORDS` words or more is a quote instead.
+    The short lines under it on the same page are its source: all of them
+    when they end the page (up to `ATTRIBUTION_MAX_LINES`), else those
+    that are centered.
+    """
+    quote: set[int] = set()
+    sources: set[int] = set()
+    i = 0
+    while i < len(lines):
+        if not layout.heading(lines[i]):
+            i += 1
+            continue
+        j = i
+        while (
+            j + 1 < len(lines)
+            and lines[j + 1].page == lines[i].page
+            and abs(lines[j + 1].font_size - lines[i].font_size) < 0.5
+        ):
+            j += 1
+        text = " ".join(plain(ln.text) for ln in lines[i : j + 1])
+        if len(text.split()) >= EPIGRAPH_MIN_WORDS and _SENTENCE_END.search(text):
+            quote.update(range(i, j + 1))
+            rest = []
+            k = j + 1
+            while k < len(lines) and lines[k].page == lines[i].page:
+                rest.append(k)
+                k += 1
+            if all(not layout.heading(lines[n]) and layout.short(lines[n]) for n in rest) and (
+                len(rest) <= ATTRIBUTION_MAX_LINES
+            ):
+                sources.update(rest)
+            else:
+                for n in rest:
+                    if layout.heading(lines[n]) or not layout.short(lines[n]):
+                        break
+                    if not layout.centered(lines[n]):
+                        break
+                    sources.add(n)
+        i = j + 1
+    return quote, sources
+
+
 def build_paragraphs(
     lines: list[RawLine], chapter_lines: Collection[int] = ()
 ) -> tuple[list[Paragraph], list[Note]]:
@@ -378,6 +430,9 @@ def build_paragraphs(
             note(lines[run[0]].page, NoteKind.VERSE, "verse.poem", first[:40], n=len(run))
         )
 
+    big_quote, big_sources = large_epigraphs(lines, layout)
+    sources |= big_sources
+
     def scene_break(line: RawLine) -> None:
         if paras and paras[-1].kind != ParagraphKind.SCENE_BREAK:
             paras.append(
@@ -422,6 +477,22 @@ def build_paragraphs(
             continue
         if prev is not None and (i - 1) in poem_of:
             prev = None  # the line after a poem starts a paragraph
+        if i in big_quote:
+            # One passage, centered: its ragged edges aren't paragraph breaks.
+            if i - 1 in big_quote and paras and paras[-1].kind == ParagraphKind.QUOTE:
+                paras[-1].text, _ = dehyphenator.join(paras[-1].text, line.text.strip(), line.page)
+            else:
+                paras.append(
+                    Paragraph(
+                        text=line.text.strip(),
+                        page=line.page,
+                        kind=ParagraphKind.QUOTE,
+                        font_size=line.font_size,
+                        y0=line.y0,
+                    )
+                )
+            prev = None
+            continue
         if layout.small(line):
             quote.append(line)
             continue
