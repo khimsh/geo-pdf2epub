@@ -30,6 +30,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from geo_pdf2epub.extract import PdfError
 from geo_pdf2epub.models import (
     BOLD_OFF,
     BOLD_ON,
@@ -129,8 +130,14 @@ def run_epubcheck(book: bytes, epubcheck: str) -> str:
     return m.group(1).strip() if m else f"exit {run.returncode}"
 
 
-def check_book(pdf: Path, epubcheck: str | None) -> tuple[str, dict[str, Any], list[str]]:
-    result = convert(pdf.read_bytes(), filename=pdf.stem)
+def check_book(
+    pdf: Path, epubcheck: str | None
+) -> tuple[str, dict[str, Any], list[str]] | tuple[str, str]:
+    """The book's stats and text, or its name and why it can't be converted."""
+    try:
+        result = convert(pdf.read_bytes(), filename=pdf.stem)
+    except PdfError as e:  # a scan without text, a broken file: nothing to compare
+        return pdf.stem, str(e)
     return pdf.stem, stats(result, epubcheck), text_dump(result)
 
 
@@ -168,7 +175,11 @@ def main() -> int:
         results = list(pool.map(check_book, pdfs, [epubcheck] * len(pdfs)))
 
     changed = 0
-    for name, new_stats, new_text in results:
+    for checked in results:
+        if len(checked) == 2:
+            print(f"\n== {checked[0]}\n   skipped: {checked[1]}")
+            continue
+        name, new_stats, new_text = checked
         stats_file, text_file = BASELINE / f"{name}.json", BASELINE / f"{name}.txt"
         diff_file = BASELINE / f"{name}.diff"
         print(f"\n== {name}")

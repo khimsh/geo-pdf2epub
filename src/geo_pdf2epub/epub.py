@@ -35,7 +35,6 @@ from .models import (
 _CSS = """
 body { line-height: 1.5; }
 p { margin: 0; text-indent: 1.5em; text-align: justify; }
-h1 + p, h2 + p, hr + p, blockquote + p { text-indent: 0; }
 h1 { text-align: center; margin: 2em 0 1em; }
 h1.part { margin-bottom: 0; }
 hr { border: none; text-align: center; margin: 1em 0; }

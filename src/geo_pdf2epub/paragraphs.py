@@ -47,6 +47,13 @@ PARAGRAPH_GAP_SHARE = 0.05
 PARAGRAPH_GAP_COUNT = 10  # and at least this many
 # Chapter titles in bold or this much larger than the body (see chapter_titles).
 TITLE_SIZE = 0.5
+# A centered line sits at least this fraction of the text width clear of
+# each margin (see Layout.centered).
+CENTERED_INSET = 0.15
+# Large type this long (in words) is an epigraph, not a title (see
+# large_epigraphs); attribution lines under it, at most this many.
+EPIGRAPH_MIN_WORDS = 15
+ATTRIBUTION_MAX_LINES = 4
 # Font sizes this much smaller are epigraphs and quotes (see quotes.py).
 QUOTE_SIZE = 0.5
 
@@ -56,6 +63,11 @@ _SPACE_INDENT = re.compile(r"(?:\s{2,}|\t)\S")
 # A line ending a sentence, or introducing what follows (a song, a letter).
 _SENTENCE_END = re.compile(r"[.!?…»“”\")]\W*$")
 _INTRO_END = re.compile(r":\W*$")
+# "თავი" and a numeral: an ordinal ("პირველი", "მეორე", "ოცდამეერთე",
+# "მეორმოცე"), a number or a Roman numeral, maybe with a full stop.
+_NUMBERED_CHAPTER = re.compile(
+    r"თავი\s+(?:პირველი|(?:[ა-ჰ]+და)?მე[ა-ჰ]+ე|\d{1,3}|[IVXLC]+)\.?"
+)
 
 
 # A gap size shared by this share of line gaps is a candidate line spacing.
@@ -191,6 +203,19 @@ class Layout:
         """Bold or a bit larger than the body, as modest chapter titles are."""
         return line.bold or line.font_size >= self.body_size + TITLE_SIZE
 
+    def centered(self, line: RawLine) -> bool:
+        """Set in the middle of the line, well clear of both margins.
+
+        Word files often center from the paragraph indent, not the margin,
+        so the two insets may differ by up to an indent.
+        """
+        width = self.right - self.left
+        before, after = line.x0 - self.left, self.right - line.x1
+        return (
+            min(before, after) >= CENTERED_INSET * width
+            and abs(before - after) <= INDENT_MAX
+        )
+
 
 # Odd and even pages whose margins differ by more than this are mirrored.
 MIRROR_MIN = 2.0
@@ -238,27 +263,92 @@ def chapter_titles(lines: list[RawLine], layout: Layout) -> set[int]:
     or slightly larger type counts when it's short and opens a block (first
     on its page, or after a gap); a short raised line right under it is its
     subtitle ("ბოცვრის სოროში").
+
+    Some books set titles in plain body type ("თავი მეორე" in Nicholas
+    Nickleby). A line that is only "თავი" and a numeral ("თავი მეორე",
+    "თავი ოცდამეერთე", "თავი 2", "თავი II") counts wherever it stands, as
+    long as it is a line of its own: first on its page, or after a line
+    that ended its paragraph. A centered line right under it is its
+    subtitle.
     """
     found: set[int] = set()
+    plain_titles: set[int] = set()
     for i, line in enumerate(lines):
-        if layout.heading(line) or not layout.raised(line) or not layout.short(line):
+        if layout.heading(line) or not layout.short(line):
             continue
         prev = lines[i - 1] if i else None
-        opens_block = (
-            prev is None
-            or prev.page != line.page
-            or line.y0 - prev.y0 > SCENE_GAP * layout.spacing
+        first_on_page = prev is None or prev.page != line.page
+        under_title = prev is not None and (i - 1) in found and prev.page == line.page
+        if not layout.raised(line):
+            stands_alone = first_on_page or (
+                prev is not None
+                and (
+                    layout.short(prev)
+                    or line.y0 - prev.y0 > SCENE_GAP * layout.spacing
+                )
+            )
+            if stands_alone and _NUMBERED_CHAPTER.fullmatch(plain(line.text).strip()):
+                found.add(i)
+                plain_titles.add(i)
+            elif under_title and (i - 1) in plain_titles and layout.centered(line):
+                found.add(i)
+            continue
+        opens_block = first_on_page or (
+            prev is not None and line.y0 - prev.y0 > SCENE_GAP * layout.spacing
         )
         if is_chapter_text(line.text) and opens_block:
             found.add(i)
-        elif (
-            prev is not None
-            and (i - 1) in found
-            and prev.page == line.page
-            and line.font_size >= layout.body_size + TITLE_SIZE
-        ):
+        elif under_title and line.font_size >= layout.body_size + TITLE_SIZE:
             found.add(i)
     return found
+
+
+def large_epigraphs(lines: list[RawLine], layout: Layout) -> tuple[set[int], set[int]]:
+    """Indexes of epigraph lines set in large type, and of their attributions.
+
+    Some books set an epigraph bigger than the text, on a page of its own
+    (Correspondent: a Joan Didion passage in 14pt). By size it would be a
+    heading; a run of heading-size lines on one page that holds a whole
+    sentence of `EPIGRAPH_MIN_WORDS` words or more is a quote instead.
+    The short lines under it on the same page are its source: all of them
+    when they end the page (up to `ATTRIBUTION_MAX_LINES`), else those
+    that are centered.
+    """
+    quote: set[int] = set()
+    sources: set[int] = set()
+    i = 0
+    while i < len(lines):
+        if not layout.heading(lines[i]):
+            i += 1
+            continue
+        j = i
+        while (
+            j + 1 < len(lines)
+            and lines[j + 1].page == lines[i].page
+            and abs(lines[j + 1].font_size - lines[i].font_size) < 0.5
+        ):
+            j += 1
+        text = " ".join(plain(ln.text) for ln in lines[i : j + 1])
+        if len(text.split()) >= EPIGRAPH_MIN_WORDS and _SENTENCE_END.search(text):
+            quote.update(range(i, j + 1))
+            rest = []
+            k = j + 1
+            while k < len(lines) and lines[k].page == lines[i].page:
+                rest.append(k)
+                k += 1
+            if all(not layout.heading(lines[n]) and layout.short(lines[n]) for n in rest) and (
+                len(rest) <= ATTRIBUTION_MAX_LINES
+            ):
+                sources.update(rest)
+            else:
+                for n in rest:
+                    if layout.heading(lines[n]) or not layout.short(lines[n]):
+                        break
+                    if not layout.centered(lines[n]):
+                        break
+                    sources.add(n)
+        i = j + 1
+    return quote, sources
 
 
 def build_paragraphs(
@@ -340,6 +430,9 @@ def build_paragraphs(
             note(lines[run[0]].page, NoteKind.VERSE, "verse.poem", first[:40], n=len(run))
         )
 
+    big_quote, big_sources = large_epigraphs(lines, layout)
+    sources |= big_sources
+
     def scene_break(line: RawLine) -> None:
         if paras and paras[-1].kind != ParagraphKind.SCENE_BREAK:
             paras.append(
@@ -384,6 +477,22 @@ def build_paragraphs(
             continue
         if prev is not None and (i - 1) in poem_of:
             prev = None  # the line after a poem starts a paragraph
+        if i in big_quote:
+            # One passage, centered: its ragged edges aren't paragraph breaks.
+            if i - 1 in big_quote and paras and paras[-1].kind == ParagraphKind.QUOTE:
+                paras[-1].text, _ = dehyphenator.join(paras[-1].text, line.text.strip(), line.page)
+            else:
+                paras.append(
+                    Paragraph(
+                        text=line.text.strip(),
+                        page=line.page,
+                        kind=ParagraphKind.QUOTE,
+                        font_size=line.font_size,
+                        y0=line.y0,
+                    )
+                )
+            prev = None
+            continue
         if layout.small(line):
             quote.append(line)
             continue
