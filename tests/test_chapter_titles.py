@@ -48,3 +48,34 @@ def test_bold_chapter_words_inside_the_text_are_not_a_title() -> None:
     lines += body(0, lines[-1].y0 + STEP, 10)
     paras, _ = build_paragraphs(lines)
     assert "heading" not in [p.kind.value for p in paras]
+
+
+def plain_page(page: int, number: str, subtitle: str | None = None) -> list[RawLine]:
+    """Nicholas Nickleby: "თავი მეორე" in body type, centered at the page top."""
+    lines = [row(page, 36.7, f"თავი {number}", x0=170, x1=270)]
+    if subtitle:
+        lines.append(row(page, 56.4, subtitle, x0=140, x1=300))
+    return lines + body(page, 89.0, 20)
+
+
+def test_plain_numbered_chapter_titles_start_chapters() -> None:
+    lines = [*body(0, 37, 25), *plain_page(1, "პირველი", "დანარჩენი თავების შესავალი"),
+             *plain_page(2, "ოცდამეერთე")]
+    # Mid-page, indented like a paragraph, no gap above (chapter 45).
+    lines.append(row(2, lines[-1].y0 + STEP, "თავი ორმოცდამეხუთე", x0=53, x1=180))
+    lines += body(2, lines[-1].y0 + STEP, 5)
+    paras, _ = build_paragraphs(lines)
+    chapters, _ = split_chapters(paras, default_title="ნიკოლას ნიკლბი")
+    assert [ch.title for ch in chapters] == [
+        "ნიკოლას ნიკლბი", "თავი პირველი. დანარჩენი თავების შესავალი",
+        "თავი ოცდამეერთე", "თავი ორმოცდამეხუთე",
+    ]
+
+
+def test_plain_thavi_without_a_numeral_is_text() -> None:
+    lines = body(0, 37, 10)
+    lines.append(row(0, lines[-1].y0 + STEP, "თავი მოიკლა", x0=53, x1=150))
+    lines.append(row(0, lines[-1].y0 + STEP, "თავი მეორე იყო", x0=53, x1=170))
+    lines += body(0, lines[-1].y0 + STEP, 10)
+    paras, _ = build_paragraphs(lines)
+    assert "heading" not in [p.kind.value for p in paras]
