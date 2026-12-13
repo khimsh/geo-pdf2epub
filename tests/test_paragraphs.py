@@ -231,3 +231,73 @@ def test_wide_gap_after_a_colon_starts_a_paragraph_not_a_scene() -> None:
         ("text", "ტყუილმა კუმ ამოიოხრა და სიმღერა დაიწყო:"),
         ("text", "აი, მსუყე, მწვანე, მშვენიერი წვენი."),
     ]
+
+
+def test_lines_shifted_right_in_mid_sentence_stay_in_the_paragraph() -> None:
+    # Akutagawa: full lines shifted a little right, at an indent no
+    # paragraph uses, look indented; the sentence runs on through them.
+    page = Page()
+    for n in range(5):
+        page.add(f"აბზაცი {n} იწყება", indent=True).add("გრძელდება").add("და მთავრდება.", short=True)
+    page.add("– ოთხი დღის უკან მოხდა ეს შემთხვევა. ფარიკაობის სკოლაში", indent=True)
+    page.add("ასპარეზობა იყო გამართული, თქვენი ბრწყინვალების", x0=LEFT + 26)
+    page.add("ხოლმე. კაძუმასც მე დამევალა.", x0=LEFT + 26, short=True)
+    texts = [p.text for p in build_paragraphs(page.lines)[0]]
+    assert texts[-1] == (
+        "– ოთხი დღის უკან მოხდა ეს შემთხვევა. ფარიკაობის სკოლაში"
+        " ასპარეზობა იყო გამართული, თქვენი ბრწყინვალების ხოლმე. კაძუმასც მე დამევალა."
+    )
+
+
+def test_full_line_without_full_stop_before_a_usual_indent_ends_its_paragraph() -> None:
+    # A subtitle or a draft broken off: the next line has the usual indent.
+    page = Page()
+    for n in range(5):
+        page.add(f"აბზაცი {n} იწყება", indent=True).add("გრძელდება").add("და მთავრდება.", short=True)
+    page.add("ეძღვნება მისტერ კრომლსს და მის გამოსვლას ამ სცენაზე", indent=True)
+    page.add("ათასნაირი ფიქრით აფორიაქებული ნიკოლასი წავიდა.", indent=True, short=True)
+    texts = [p.text for p in build_paragraphs(page.lines)[0]]
+    assert texts[-2:] == [
+        "ეძღვნება მისტერ კრომლსს და მის გამოსვლას ამ სცენაზე",
+        "ათასნაირი ფიქრით აფორიაქებული ნიკოლასი წავიდა.",
+    ]
+
+
+def _typed_with_breaks(count: int) -> Page:
+    """Paragraphs whose sentence breaks off on a short line, as in Shantaram."""
+    page = Page()
+    for n in range(count):
+        page.add(f"აეროპორტის შენობის დამაკავშირებელ დერეფანს {n}", indent=True)
+        page.add("მივუყვებოდი. ციხიდან გამოქცეულს", short=True)
+        page.add("ხელმეორედ უნდა შემებიჯებინა დიდ სამყაროში და ამ", indent=True)
+        page.add("სუნმა სიამოვნება მომგვარა.", short=True)
+    return page
+
+
+def test_hard_line_breaks_in_mid_sentence_are_joined() -> None:
+    paras, _ = build_paragraphs(_typed_with_breaks(12).lines)
+    assert len(paras) == 12
+    assert paras[0].text == (
+        "აეროპორტის შენობის დამაკავშირებელ დერეფანს 0 მივუყვებოდი. ციხიდან გამოქცეულს"
+        " ხელმეორედ უნდა შემებიჯებინა დიდ სამყაროში და ამ სუნმა სიამოვნება მომგვარა."
+    )
+
+
+def test_a_few_short_lines_without_full_stop_still_end_paragraphs() -> None:
+    # A missing full stop here and there is a typo, not a habit: keep the breaks.
+    paras, _ = build_paragraphs(_typed_with_breaks(3).lines)
+    assert len(paras) == 6
+
+
+def test_greeting_and_speech_after_a_mid_sentence_break_start_paragraphs() -> None:
+    page = _typed_with_breaks(12)
+    page.add("ძვირფასო მის ვან ანტვერპ,", indent=True, short=True)
+    page.add("დიდი მადლობა, დრო რომ დამითმეთ და თქვენს წერილს", indent=True)
+    page.add("ვპასუხობ. ასე ვთქვი და", short=True)
+    page.add("– რას ამბობ? – მკითხა მან და გაიღიმა.", indent=True, short=True)
+    texts = [p.text for p in build_paragraphs(page.lines)[0]]
+    assert texts[-3:] == [
+        "ძვირფასო მის ვან ანტვერპ,",
+        "დიდი მადლობა, დრო რომ დამითმეთ და თქვენს წერილს ვპასუხობ. ასე ვთქვი და",
+        "– რას ამბობ? – მკითხა მან და გაიღიმა.",
+    ]
