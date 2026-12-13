@@ -63,6 +63,21 @@ _SPACE_INDENT = re.compile(r"(?:\s{2,}|\t)\S")
 # A line ending a sentence, or introducing what follows (a song, a letter).
 _SENTENCE_END = re.compile(r"[.!?…»“”\")]\W*$")
 _INTRO_END = re.compile(r":\W*$")
+# A line stopping in mid-sentence: on a word or a comma.
+_MID_SENTENCE = re.compile(r"(?:[^\W_]|,)$")
+# A line that opens a speech or a quote: a dash, "_" typed for one, a quote mark.
+_SPEECH_START = re.compile(r"[–—‒_\-„«\"“]")
+# A line this share of the text width or longer that stops in mid-sentence
+# was broken by hand, not ended (see Layout.broken_mid_sentence).
+MID_SENTENCE_WIDTH = 0.4
+# A line ending within this many points of the right margin reaches it.
+AT_MARGIN = 1.0
+# A book with this many short lines stopping in mid-sentence, and this share
+# of all its short lines, was typed with hard line breaks (Shantaram: 99,
+# 1.3%). With fewer, such a line ends a paragraph whose full stop is missing,
+# or a chapter subtitle (Nicholas Nickleby: 22, 0.3%), and stays an end.
+HARD_BREAKS_MIN = 10
+HARD_BREAKS_SHARE = 0.007
 # "თავი" and a numeral: an ordinal ("პირველი", "მეორე", "ოცდამეერთე",
 # "მეორმოცე"), a number or a Roman numeral, maybe with a full stop.
 _NUMBERED_CHAPTER = re.compile(
@@ -99,6 +114,7 @@ class Layout:
     justified: bool = True
     edge: float = 0.0  # where the longest lines end (ragged text); 0: `right`
     paragraph_gap: float | None = None  # extra space between paragraphs, if any
+    indent: float | None = None  # the usual paragraph indent, if the book indents
 
     @classmethod
     def of(cls, lines: list[RawLine]) -> Layout:
@@ -127,6 +143,10 @@ class Layout:
         count = sum(wide.values())
         if count >= max(PARAGRAPH_GAP_COUNT, PARAGRAPH_GAP_SHARE * len(gaps)):
             paragraph_gap = wide.most_common(1)[0][0] * spacing
+        indents = Counter(
+            round(ln.x0 - left) for ln in body if INDENT_MIN < ln.x0 - left <= INDENT_MAX
+        )
+        indent = float(indents.most_common(1)[0][0]) if indents else None
         return cls(
             left=left,
             right=right,
@@ -135,6 +155,7 @@ class Layout:
             justified=justified,
             edge=edge,
             paragraph_gap=paragraph_gap,
+            indent=indent,
         )
 
     @property
@@ -192,6 +213,46 @@ class Layout:
         if plain(line.text).rstrip().endswith(HYPHENS):
             return False
         return line.x1 < self.right - SHORT_LINE * (self.right - self.left)
+
+    def broken_mid_sentence(self, prev: RawLine, line: RawLine) -> bool:
+        """`prev` stops in mid-sentence, so `line` carries the sentence on,
+        however it looks.
+
+        Some PDFs hold hard line breaks typed in the middle of a sentence
+        (Shantaram: "...ციხიდან გამოქცეულს" on a short line, the rest
+        indented below it), or lines shifted a little right that look
+        indented (Akutagawa, at an indent no paragraph uses). A line that
+        ends on a word or a comma and is too long to be a greeting, a
+        signature or a title ("ძვირფასო ჯონ,") goes on, unless the next
+        line opens a speech or a quote.
+
+        Two short lines in a row are verse, not a broken sentence: one of
+        the two must reach the right margin. A long line must reach it
+        exactly, as a justified line does: verse, and a paragraph whose
+        full stop is missing, stop a little short. And the line after a
+        long one must not start at the usual paragraph indent: there it's a
+        real new paragraph after a missing full stop (a subtitle, a draft
+        broken off on purpose). The caller decides on a short `prev`: it
+        goes on only in a book typed with hard line breaks, and not when
+        it is a whole paragraph by itself, as a greeting is.
+        """
+        prev_text = plain(prev.text).rstrip()
+        if not _MID_SENTENCE.search(prev_text) or prev_text.endswith(HYPHENS):
+            return False
+        if _SPEECH_START.match(plain(line.text).lstrip()):
+            return False
+        if self.centered(prev) or abs(line.font_size - prev.font_size) >= 0.5:
+            return False
+        if self.short(prev):
+            if self.short(line):
+                return False
+        elif prev.x1 < self.right - AT_MARGIN or self.usual_indent(line):
+            return False
+        return prev.width >= MID_SENTENCE_WIDTH * (self.right - self.left)
+
+    def usual_indent(self, line: RawLine) -> bool:
+        """Starts at the book's usual paragraph indent (within 2 points)."""
+        return self.indent is not None and abs(line.x0 - self.left - self.indent) <= 2
 
     def heading(self, line: RawLine) -> bool:
         return line.font_size >= self.body_size + HEADING_SIZE
@@ -430,6 +491,23 @@ def build_paragraphs(
             note(lines[run[0]].page, NoteKind.VERSE, "verse.poem", first[:40], n=len(run))
         )
 
+    # Short lines broken in mid-sentence, inside paragraphs (not indented,
+    # the line before long: not a greeting) and outside poems. Enough of
+    # them, and the book was typed with hard line breaks: there a short line
+    # stopping in mid-sentence doesn't end its paragraph.
+    hard_breaks = sum(
+        1
+        for i in range(1, len(lines) - 1)
+        if i not in poem_of
+        and layout.short(lines[i])
+        and not layout.indented(lines[i])
+        and not layout.short(lines[i - 1])
+        and lines[i].page == lines[i + 1].page
+        and layout.broken_mid_sentence(lines[i], lines[i + 1])
+    )
+    short_lines = sum(map(layout.short, lines))
+    short_breaks = hard_breaks >= max(HARD_BREAKS_MIN, HARD_BREAKS_SHARE * short_lines)
+
     big_quote, big_sources = large_epigraphs(lines, layout)
     sources |= big_sources
 
@@ -440,6 +518,7 @@ def build_paragraphs(
             )
 
     quote: list[RawLine] = []
+    opened = True  # `prev` started its paragraph
     for i, line in enumerate(lines):
         if i in sources:
             paras.append(
@@ -535,7 +614,15 @@ def build_paragraphs(
             and abs(line.font_size - prev.font_size) < 0.5
             and line.y0 - prev.y0 <= 2 * line.font_size
         )
-        starts_new = not heading_continues and (
+        carries_on = (
+            kind == ParagraphKind.TEXT
+            and prev is not None
+            and not wide
+            and paras[-1].kind == ParagraphKind.TEXT
+            and layout.broken_mid_sentence(prev, line)
+            and not (layout.short(prev) and (opened or not short_breaks))
+        )
+        starts_new = not heading_continues and not carries_on and (
             prev is None
             or gap
             or spaced
@@ -547,6 +634,7 @@ def build_paragraphs(
             or abs(line.font_size - prev.font_size) >= 0.5
             or kind != paras[-1].kind
         )
+        opened = starts_new
         if starts_new:
             if (
                 new_page
