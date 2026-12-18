@@ -32,7 +32,7 @@ from .models import (
 )
 
 _CSS = """
-body { line-height: 1.5; }
+body { line-height: 1.3; }
 p { margin: 0; text-indent: 1.5em; text-align: justify; }
 h1 { text-align: center; margin: 2em 0 1em; }
 h1.part { margin-bottom: 0; }

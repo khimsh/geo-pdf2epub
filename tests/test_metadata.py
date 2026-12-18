@@ -143,6 +143,40 @@ def test_title_author_order_in_file_name_does_not_matter() -> None:
     assert (meta.title, meta.author) == ("სიკვდილი კრედიტით", "ლუი-ფერდინანდ სელინი")
 
 
+def test_file_name_wins_over_a_title_set_in_several_sizes() -> None:
+    # Strout: the title's two words in two sizes, the author smaller still.
+    lines = [
+        line(2, 86, "ელიზაბეტ სტრაუტი", 22),
+        line(2, 160, "ოლივ", 26),
+        line(2, 202, "კიტერიჯი", 36),
+        line(2, 525, "თარგმნა სალომე ჩიტაძემ"),
+        *body_page(3),
+    ]
+    meta, notes = resolve(lines, Metadata(), "ელიზაბეტ სტრაუტი – ოლივ კიტერიჯი ")
+    assert (meta.title, meta.author) == ("ოლივ კიტერიჯი", "ელიზაბეტ სტრაუტი")
+    assert decisions(notes)["title"] == "file name"
+
+
+def test_file_name_wins_when_the_author_shares_the_titles_size() -> None:
+    # Carroll: the author and the title's first line both in 36 pt.
+    lines = [
+        line(2, 52, "ლუის კეროლი", 36),
+        line(2, 189, "სარკისმიღმეთი", 36),
+        line(2, 240, "და", 28),
+        line(2, 281, "რა იხილა იქ ელისმა", 28),
+        *body_page(3),
+    ]
+    meta, _ = resolve(lines, Metadata(), "ლუის კეროლი - სარკისმიღმეთი და რა იხილა იქ ელისმა ")
+    assert (meta.title, meta.author) == ("სარკისმიღმეთი და რა იხილა იქ ელისმა", "ლუის კეროლი")
+
+
+def test_title_page_gives_the_printed_form_of_the_file_names_title() -> None:
+    # A file name can't hold "?"; the title page's matching line can.
+    lines = [line(1, 30, "ავტორი", 20), line(1, 200, "ვინ არის?", 48), *body_page(2)]
+    meta, _ = resolve(lines, Metadata(), "ავტორი - ვინ არის")
+    assert (meta.title, meta.author) == ("ვინ არის?", "ავტორი")
+
+
 def test_given_title_picks_the_author_from_the_file_name() -> None:
     # No title page at all: knowing the title is enough.
     meta, notes = resolve(body_page(0), Metadata(title="სიყვარული"), "სიყვარული - ჰანე ოშტავიკი")

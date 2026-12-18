@@ -1,8 +1,9 @@
 """Book metadata: title, author, translator, illustrator, digitizer and ISBN.
 
-Sources, strongest first: what the user passed, the book's title page, the
-file name ("Author - Title.pdf"), and, for the digitizer only, the PDF's
-Author field. In books digitized by readers' groups that field holds the
+Sources, strongest first: what the user passed, the file name when it reads
+"Author - Title.pdf" (the title page only says which part is the title),
+the book's title page, the file name otherwise, and, for the digitizer
+only, the PDF's Author field. In books digitized by readers' groups that field holds the
 person who made the file, not the author; the PDF's language is often
 Word's "en-US", so it isn't used either.
 """
@@ -218,7 +219,9 @@ def resolve(
 ) -> tuple[Metadata, list[Note]]:
     """Fill in missing metadata; values in `given` always win.
 
-    Title: title page (its largest line), else the file name.
+    Title: from an "Author - Title" (or "Title - Author") file name, in its
+    printed form when the title page's largest line matches; else that
+    line, else the file name.
     Author: with the title known, the other name in "Author - Title" (or
     "Title - Author") is the author, and the title page usually confirms
     it; else the title page's second-largest line, else the file name.
@@ -255,13 +258,20 @@ def resolve(
     parts = [p.strip() for p in _FILENAME_SPLIT.split(stem)] if stem else []
     pair = parts if len(parts) == 2 else None
 
-    # Title: title pages set it largest. (If one sets the author larger,
-    # pass the title; the author then follows from the file name.)
-    if tp and tp.headings:
-        fill("title", tp.headings[0], "title_page")
+    # Title: with "Author - Title" in the file name, the file name. A title
+    # page set over several lines in several sizes ("ოლივ" / "კიტერიჯი",
+    # the author's name on the title's line) can't be split reliably; the
+    # title page only says which part is the title ("Title - Author"), and
+    # gives its printed form when it matches. Else the title page's largest
+    # line. (If one sets the author larger, pass the title; the author then
+    # follows from the file name.)
+    printed = tp.headings[0] if tp and tp.headings else None
     if pair:
+        if printed and _norm(printed) in (_norm(pair[0]), _norm(pair[1])):
+            fill("title", printed, "title_page")
         fill("title", pair[1], "file_name")
-    elif stem:
+    fill("title", printed, "title_page")
+    if stem:
         fill("title", stem, "file_name")
 
     # Author: the file-name part that isn't the title.
