@@ -15,6 +15,7 @@ from .models import (
     BOLD_ON,
     ITALIC_OFF,
     ITALIC_ON,
+    PICTURE_FONT,
     Bookmark,
     Crop,
     Look,
@@ -92,13 +93,39 @@ def extract_lines(
     lines: list[RawLine] = []
     with open_pdf(pdf_bytes) as doc:
         fixer = GlyphFixer(doc)
+        pictured = actual_texts(doc)
         indexes = pages if pages is not None else range(doc.page_count)
         for index in indexes:
             page = doc[index]
-            lines.extend(_page_lines(page, index, fixer.page(page)))
+            found = _page_lines(page, index, fixer.page(page))
+            if index in pictured:
+                found = merge_split_lines(
+                    add_lines(found, picture_lines(page, index, pictured[index]))
+                )
+            lines.extend(found)
         if fixed is not None:
             fixed.update(fixer.fixed)
-    return lines
+    return own_size(lines)
+
+
+def own_size(lines: list[RawLine]) -> list[RawLine]:
+    """Lines read from pictures, at a size no text in the book has.
+
+    A picture's font size is only a guess from its height, and a guess
+    that lands on a real size (an 18pt dedication) would mix the two up.
+    The pictures keep one size among themselves, nudged up clear of any
+    real one, so they still read as larger than the text around them.
+    """
+    real = {ln.font_size for ln in lines if ln.font != PICTURE_FONT}
+    out: list[RawLine] = []
+    for line in lines:
+        if line.font == PICTURE_FONT:
+            size = line.font_size
+            while any(abs(size - r) < 0.5 for r in real):
+                size += 0.5
+            line = replace(line, font_size=size)
+        out.append(line)
+    return out
 
 
 # Georgian letters (Mkhedruli) a font's own table is checked for.
@@ -211,6 +238,156 @@ def _page_lines(
             if raw is not None:
                 result.append(raw)
     return merge_split_lines(drop_overprints(result))
+
+
+# Word draws a word with text effects (a chapter title in a fancy style) as
+# a picture as tall as its line, about this many times the font size.
+_LINE_PER_SIZE = 1.15
+# Marked content in a page's own drawing: "/P <</MCID 3>> BDC ... EMC".
+_MARKED = re.compile(rb"/MCID\s+(\d+)\b[^>]*>>\s*BDC(.*?)\bEMC\b", re.S)
+_DRAW_IMAGE = re.compile(rb"/(\S+)\s+Do\b")
+_PLACE = re.compile(rb"((?:[-\d.]+\s+){6})cm\b")
+
+
+def actual_texts(doc: pymupdf.Document) -> dict[int, dict[int, str]]:
+    """Words a tagged PDF stores for its pictures: page -> MCID -> text.
+
+    Word saves a title set in WordArt-like effects as one picture per word
+    (or per piece of a word) and puts the text in the structure tree as
+    /ActualText, tied to the picture by its marked-content id (MCID). The
+    page itself has no text for it, so without this the title is lost.
+    Spaces are elements of their own, " " with no MCID: a word followed by
+    one gets a trailing space, so pieces of one word join without one.
+    """
+    pages = {doc[i].xref: i for i in range(doc.page_count)}
+    words: dict[int, tuple[int, list[int], str]] = {}  # xref -> page, MCIDs, text
+    spaces: set[int] = set()
+    parents: set[int] = set()
+    for xref in range(1, doc.xref_length()):
+        try:
+            kind, text = doc.xref_get_key(xref, "ActualText")
+        except Exception:  # MuPDF's errors aren't RuntimeErrors
+            continue
+        if kind != "string":
+            continue
+        kind, parent = doc.xref_get_key(xref, "P")
+        if kind == "xref":
+            parents.add(int(parent.split()[0]))
+        if not text.strip():
+            spaces.add(xref)
+            continue
+        page = _struct_page(doc, xref, pages)
+        kind, kids = doc.xref_get_key(xref, "K")
+        if page is None or kind not in ("int", "array"):
+            continue
+        # K: an MCID, or an array of MCIDs, MCID dicts and child elements.
+        marked = re.findall(r"/MCID\s+(\d+)", kids)
+        bare = re.findall(r"\d+", re.sub(r"<<.*?>>|\d+\s+\d+\s+R", " ", kids))
+        ids = [int(k) for k in marked + bare]
+        if ids:
+            words[xref] = (page, ids, normalize_text(text))
+    spaced: set[int] = set()
+    for parent in parents:
+        last = None
+        for ref in (int(r) for r in re.findall(r"(\d+)\s+\d+\s+R", doc.xref_get_key(parent, "K")[1])):
+            if ref in spaces and last is not None:
+                spaced.add(last)
+            last = ref if ref in words else None
+    found: dict[int, dict[int, str]] = {}
+    for xref, (page, ids, text) in words.items():
+        for mcid in ids:
+            found.setdefault(page, {})[mcid] = text
+        if xref in spaced:
+            found[page][ids[-1]] += " "
+    return found
+
+
+def _struct_page(doc: pymupdf.Document, xref: int, pages: dict[int, int]) -> int | None:
+    """The page a structure element is on: its own /Pg or a parent's."""
+    for _ in range(8):
+        kind, ref = doc.xref_get_key(xref, "Pg")
+        if kind == "xref":
+            return pages.get(int(ref.split()[0]))
+        kind, ref = doc.xref_get_key(xref, "P")
+        if kind != "xref":
+            return None
+        xref = int(ref.split()[0])
+    return None
+
+
+def picture_lines(page: pymupdf.Page, index: int, texts: dict[int, str]) -> list[RawLine]:
+    """A text line for each picture of a word that has its ActualText.
+
+    Only marked content that draws a picture and no text counts; its place
+    comes from the picture's "cm" matrix in the page's own drawing.
+    """
+    lines: list[RawLine] = []
+    for match in _MARKED.finditer(page.read_contents()):
+        text = texts.get(int(match.group(1)))
+        body = match.group(2)
+        if not text or b"BT" in body or not _DRAW_IMAGE.search(body):
+            continue
+        place = _PLACE.search(body)
+        if place is None:
+            continue
+        a, b, c, d, e, f = (float(v) for v in place.group(1).split())
+        rect = pymupdf.Rect(0, 0, 1, 1) * pymupdf.Matrix(a, b, c, d, e, f) * page.transformation_matrix
+        if rect.is_empty or rect.height <= 0:
+            continue
+        prev = lines[-1] if lines else None
+        if prev is not None and abs(prev.y0 - rect.y0) < 0.5 * rect.height:
+            # The next word, or piece of a word, of the same line: its
+            # text says whether a space comes between (see actual_texts).
+            lines[-1] = replace(
+                prev,
+                text=prev.text + text,
+                x0=min(prev.x0, rect.x0),
+                x1=max(prev.x1, rect.x1),
+                y1=max(prev.y1, rect.y1),
+            )
+            continue
+        lines.append(
+            RawLine(
+                page=index,
+                text=text,
+                x0=rect.x0,
+                y0=rect.y0,
+                x1=rect.x1,
+                y1=rect.y1,
+                font_size=round(rect.height / _LINE_PER_SIZE, 1),
+                font=PICTURE_FONT,
+            )
+        )
+    return [replace(ln, text=ln.text.strip()) for ln in lines]
+
+
+def add_lines(lines: list[RawLine], extra: list[RawLine]) -> list[RawLine]:
+    """`extra` placed among `lines` by height on the page, order otherwise kept.
+
+    A line whose spot already holds text is left out: the page has the
+    words itself.
+    """
+    out = list(lines)
+    for new in sorted(extra, key=lambda ln: (ln.y0, ln.x0)):
+        if any(
+            ln.text.strip()
+            and ln.x0 < new.x1
+            and new.x0 < ln.x1
+            and ln.y0 < new.y1
+            and new.y0 < ln.y1
+            for ln in lines
+        ):
+            continue
+        at = next(
+            (
+                i
+                for i, ln in enumerate(out)
+                if ln.y0 > new.y0 + 0.5 or (abs(ln.y0 - new.y0) <= 0.5 and ln.x0 > new.x0)
+            ),
+            len(out),
+        )
+        out.insert(at, new)
+    return out
 
 
 # Lines this close (points) with the same text are one line printed twice.

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from .bookmarks import norm
 from .messages import note
 from .models import (
+    FOOTNOTE_REF,
     Chapter,
     Footnote,
     Note,
@@ -128,7 +129,8 @@ def split_chapters(
     keys: list[_Key] = []  # how deep each chapter sits, from bookmarks and title words
     front: list[Paragraph] = []
     for p in paragraphs:
-        text = " ".join(plain(p.text).split())
+        # The title for the table of contents: no footnote marks ("ბაღი71").
+        text = " ".join(FOOTNOTE_REF.sub("", plain(p.text)).split())
         styled = " ".join(without_bold(p.text).split())
         current = chapters[-1].paragraphs if chapters else front
         if p.kind == ParagraphKind.HEADING and chapters and not current:
@@ -188,7 +190,8 @@ def attach_footnotes(chapters: list[Chapter], footnotes: list[Footnote]) -> None
     """Give each chapter the footnotes referenced in it (orphans go last)."""
     if not chapters:
         return
-    texts = ["\n".join(p.text for p in ch.paragraphs) for ch in chapters]
+    # A heading can carry a mark too: a play's scene location with its note.
+    texts = ["\n".join([ch.heading or "", *(p.text for p in ch.paragraphs)]) for ch in chapters]
     for fn in footnotes:
         ref = footnote_ref(fn.id)
         owner = next((ch for ch, t in zip(chapters, texts) if ref in t), chapters[-1])

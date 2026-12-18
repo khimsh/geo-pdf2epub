@@ -32,9 +32,18 @@ def drop_pdf_title_page(
     first = chapters[0]
     start = first.paragraphs[0].page
     names = {norm(v) for v in (meta.title, meta.author) if v}
+    # A credit wrapped into two paragraphs ("ციფრული ფაილი მოამზადა" /
+    # "ეჩიტაშვილმა"): neither is one alone.
+    paras = first.paragraphs
+    halves = {
+        id(p)
+        for a, b in zip(paras, paras[1:])
+        if a.page == b.page and is_credit(f"{a.text} {b.text}")
+        for p in (a, b)
+    }
 
     def known(p: Paragraph) -> bool:
-        return norm(p.text) in names or is_credit(p.text)
+        return norm(p.text) in names or is_credit(p.text) or id(p) in halves
 
     by_page: dict[int, list[Paragraph]] = defaultdict(list)
     for p in first.paragraphs:

@@ -16,7 +16,7 @@ from dataclasses import dataclass, replace
 
 from .clean import body_font_size
 from .messages import note
-from .models import Note, NoteKind, RawLine, plain
+from .models import PICTURE_FONT, Note, NoteKind, RawLine, plain
 
 # The title page is among the first pages, has large type and little text.
 TITLE_PAGE_WITHIN = 3
@@ -129,13 +129,18 @@ class TitlePage:
 
 
 def find_title_page(lines: list[RawLine]) -> TitlePage | None:
-    """The first page with large type and little text, among the first pages."""
+    """The first page with large type and little text, among the first pages.
+
+    Words drawn as pictures don't count: they are as often a map's caption
+    or a part title ("შუახმელეთის რუკა", "კარი V") as the book's title,
+    and their size is only a guess. The file name is safer then.
+    """
     if not lines:
         return None
     body = body_font_size(lines)
     pages: dict[int, list[RawLine]] = defaultdict(list)
     for line in lines:
-        if plain(line.text).strip():
+        if plain(line.text).strip() and line.font != PICTURE_FONT:
             pages[line.page].append(line)
     for page in sorted(pages)[:TITLE_PAGE_WITHIN]:
         page_lines = sorted(pages[page], key=lambda ln: ln.y0)

@@ -11,6 +11,10 @@ import re
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 
+# The font name of lines read from a picture's ActualText (extract.py):
+# words Word drew as pictures, their size only a guess from the height.
+PICTURE_FONT = "picture"
+
 
 @dataclass(frozen=True, slots=True)
 class RawLine:

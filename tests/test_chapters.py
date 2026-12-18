@@ -85,6 +85,21 @@ def test_footnotes_go_to_the_chapter_that_references_them() -> None:
     assert [len(ch.footnotes) for ch in chapters] == [0, 1]
 
 
+
+def test_footnote_marked_in_a_heading_stays_with_its_chapter() -> None:
+    # Julius Caesar: "სურათი I" / "რომი. ბრუტოსის ხილის ბაღი" with note 71.
+    paras = [
+        p("სურათი I", H, 18),
+        p(f"რომი. ბრუტოსის ხილის ბაღი{footnote_ref(1)}", H, 14),
+        p("ა"),
+        p("სურათი II", H, 18),
+        p("ბ"),
+    ]
+    fn = Footnote(id=1, label="71", text="შენიშვნა", page=5)
+    chapters, _ = split_chapters(paras, default_title="წიგნი", footnotes=[fn])
+    assert chapters[0].title == "სურათი I. რომი. ბრუტოსის ხილის ბაღი"
+    assert [len(ch.footnotes) for ch in chapters] == [1, 0]
+
 def test_subtitle_under_chapter_heading_joins_the_title() -> None:
     # Alice: "თავი I" then "ბოცვრის სოროში", both 12pt like every chapter.
     paras = [
