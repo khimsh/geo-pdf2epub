@@ -91,3 +91,15 @@ def test_title_and_author_go_when_the_story_starts_on_the_title_page() -> None:
     chapters, notes = drop_pdf_title_page([first], meta)
     assert [p.text for p in chapters[0].paragraphs] == ["ხუან სორიანოს", "როცა ალანა და ოსირისი მიმზერენ..."]
     assert len(notes) == 1
+
+
+def test_credit_wrapped_over_two_paragraphs_goes_with_the_title_page() -> None:
+    # Ørstavik: a title page of pictures, the digitizer's credit on two lines.
+    meta = Metadata(title="სიყვარული", author="ჰანე ოშტავიკი")
+    first = Chapter("სიყვარული", [
+        Paragraph("თარგმნა თამარ კვიჟინაძემ", 1, H),
+        Paragraph("ციფრული ფაილი მოამზადა", 1, ParagraphKind.VERSE),
+        Paragraph("ეჩიტაშვილმა", 1, ParagraphKind.VERSE),
+    ])
+    chapters, _ = drop_pdf_title_page([first, Chapter("I", [Paragraph("ა", 2)])], meta)
+    assert [ch.title for ch in chapters] == ["I"]

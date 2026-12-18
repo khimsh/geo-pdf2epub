@@ -12,7 +12,7 @@ from geo_pdf2epub.metadata import (
     resolve,
     valid_isbn,
 )
-from geo_pdf2epub.models import NoteKind, RawLine
+from geo_pdf2epub.models import PICTURE_FONT, NoteKind, RawLine
 from geo_pdf2epub.pipeline import convert_lines
 
 
@@ -167,6 +167,16 @@ def test_unreadable_title_page_falls_back_to_file_name() -> None:
     assert (meta.title, meta.author) == ("სიყვარული", "ჰანე ოშტავიკი")
     assert decisions(notes)["title"] == "file name"
 
+
+
+def test_words_drawn_as_pictures_are_not_a_title_page() -> None:
+    # Tolkien: a map's caption, drawn as a picture, on a page of its own.
+    caption = RawLine(page=1, text="შუახმელეთის რუკა", x0=134, y0=118, x1=294, y1=141,
+                      font_size=20.3, font=PICTURE_FONT)
+    meta, notes = resolve([caption, *body_page(2), *body_page(3)], Metadata(),
+                          "ჯ.რ.რ. ტოლკინი – ბეჭდების მბრძანებელი. მეფის დაბრუნება")
+    assert meta.title == "ბეჭდების მბრძანებელი. მეფის დაბრუნება"
+    assert decisions(notes)["title"] == "file name"
 
 def test_given_values_win() -> None:
     lines = [*celine_title_page(), *body_page(2)]

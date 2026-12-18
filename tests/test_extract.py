@@ -141,3 +141,72 @@ def test_letters_come_from_the_font_when_the_pdf_names_them_wrongly() -> None:
     [line] = extract_lines(pdf, fixed=fixed)
     assert line.text == "სამხრეთ დასავლეთი და ხელი"
     assert sum(fixed.values()) > 0
+
+
+def _hex(text: str) -> str:
+    return "<FEFF" + text.encode("utf-16-be").hex().upper() + ">"
+
+
+def _pdf_with_picture_title(pieces: list[tuple[str, bool]]) -> bytes:
+    """A tagged PDF whose title is pictures, its words only in /ActualText.
+
+    As Word saves a title with text effects: each piece is a picture in
+    marked content with an MCID; the structure tree gives each its text,
+    and a " " element marks a space after a piece (True). Body text below.
+    """
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page(width=420, height=595)
+    pix = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, 2, 2), False)
+    page.insert_image(pymupdf.Rect(0, 0, 2, 2), stream=pix.tobytes("png"))
+    page.insert_text((36, 200), "Body text under the title.", fontname="helv", fontsize=12)
+    page.clean_contents()
+    image = page.get_images(full=True)[0][7]
+    stream = doc.xref_stream(page.get_contents()[0]).decode("latin-1")
+    font = re.search(r"/(\S+) 12 Tf", stream).group(1)  # type: ignore[union-attr]
+    marked, x = [], 100.0
+    for mcid, (text, _) in enumerate(pieces):
+        width = 15.0 * len(text)
+        marked.append(f"/Span <</MCID {mcid}>> BDC q {width} 0 0 20 {x} 300 cm /{image} Do Q EMC")
+        x += width - 5  # pieces overlap, as Word's do
+    body = f"BT /{font} 12 Tf 1 0 0 1 36 200 Tm (Body text under the title.) Tj ET"
+    doc.update_stream(page.get_contents()[0], "\n".join([*marked, body]).encode())
+    heading = doc.get_new_xref()
+    kids = []
+    for mcid, (text, spaced) in enumerate(pieces):
+        for word, ids in [(text, f"[{mcid}]"), *([(" ", "[]")] if spaced else [])]:
+            kid = doc.get_new_xref()
+            doc.update_object(
+                kid,
+                f"<</Type/StructElem/S/Span/P {heading} 0 R/Pg {page.xref} 0 R"
+                f"/ActualText {_hex(word)}/K {ids}>>",
+            )
+            kids.append(f"{kid} 0 R")
+    doc.update_object(heading, f"<</Type/StructElem/S/H1/Pg {page.xref} 0 R/K [{' '.join(kids)}]>>")
+    return bytes(doc.tobytes())
+
+
+def test_title_drawn_as_pictures_is_read_from_actual_text() -> None:
+    from geo_pdf2epub.models import PICTURE_FONT
+
+    pdf = _pdf_with_picture_title([("მოგ", False), ("ზაურობების", True), ("კალათი", True)])
+    lines = extract_lines(pdf)
+    assert [ln.text for ln in lines] == ["მოგზაურობების კალათი", "Body text under the title."]
+    title, body = lines
+    assert title.font == PICTURE_FONT
+    assert title.font_size > body.font_size
+    assert title.y0 < body.y0
+
+
+def test_picture_size_keeps_clear_of_real_sizes() -> None:
+    from geo_pdf2epub.extract import own_size
+    from geo_pdf2epub.models import PICTURE_FONT, RawLine
+
+    def ln(size: float, font: str = "f") -> RawLine:
+        return RawLine(page=0, text="ა", x0=0, y0=0, x1=1, y1=1, font_size=size, font=font)
+
+    # Olive Kitteridge: titles guessed at 17.9pt, the dedication is 18pt.
+    out = own_size([ln(12.0), ln(18.0), ln(17.9, PICTURE_FONT), ln(17.9, PICTURE_FONT)])
+    pictured = {o.font_size for o in out if o.font == PICTURE_FONT}
+    assert len(pictured) == 1 and abs(pictured.pop() - 18.0) >= 0.5
