@@ -25,6 +25,7 @@ from .models import (
     SPEAKER_ON,
     STYLE_MARK,
     Chapter,
+    Footnote,
     PageImage,
     ParagraphKind,
     plain,
@@ -38,8 +39,11 @@ h1 { text-align: center; margin: 2em 0 1em; }
 h1.part { margin-bottom: 0; }
 hr { border: none; text-align: center; margin: 1em 0; }
 hr::after { content: "* * *"; }
-section.footnotes { margin-top: 2em; border-top: 1px solid; font-size: 0.85em; }
-section.footnotes p { text-indent: 0; }
+sup { font-size: 0.7em; line-height: 0; vertical-align: super; }
+a.noteref { color: #1a5fb4; text-decoration: underline; }
+ol.notes { list-style: none; margin: 0; padding: 0; }
+ol.notes li { margin: 0 0 0.7em; text-align: left; }
+a.backlink { color: #1a5fb4; text-decoration: underline; }
 blockquote { margin: 1.5em 2em; font-size: 0.9em; }
 blockquote p:first-child, blockquote p.verse, blockquote p.attribution { text-indent: 0; }
 p.verse { text-align: left; margin: 0.5em 0; }
@@ -78,10 +82,8 @@ _CUTTABLE = (ParagraphKind.TEXT, ParagraphKind.SPEECH, ParagraphKind.STAGE)
 def split_parts(chapter: Chapter, budget: int = PART_BYTES) -> list[Chapter]:
     """Split a long chapter into parts, preferably at scene breaks.
 
-    Each part keeps the chapter's title. The footnotes go to the last part,
-    at the chapter's real end: on an e-reader the cut between parts can't be
-    seen, so notes at the end of an earlier part would sit mid-chapter.
-    A cut never falls inside a block quote.
+    Each part keeps the chapter's title. A cut never falls inside a block
+    quote. Footnotes aren't carried: they all go to the notes at the end.
     """
     hard = budget * PART_BYTES_MAX // PART_BYTES
     parts: list[Chapter] = [Chapter(title=chapter.title, heading=chapter.heading)]
@@ -102,7 +104,6 @@ def split_parts(chapter: Chapter, budget: int = PART_BYTES) -> list[Chapter]:
         parts[-1].paragraphs.append(p)
         size += len(p.text.encode())
 
-    parts[-1].footnotes.extend(chapter.footnotes)
     return parts
 
 
@@ -169,7 +170,7 @@ def build_epub(
     pending: list[Chapter] = []  # empty chapters waiting for the next file
     above: dict[str, list[Chapter]] = {}  # file -> titles to print above its own
     for number, chapter in enumerate(chapters, start=1):
-        if not chapter.paragraphs and not chapter.footnotes:
+        if not chapter.paragraphs:
             pending.append(chapter)
             continue
         for k, part in enumerate(split_parts(chapter), start=1):
@@ -180,25 +181,20 @@ def build_epub(
         for i in range(len(first_file), number):
             first_file[i] = opening
         pending = []
-    # footnote id -> (label, file holding its text), for links across files
-    targets = {
-        fn.id: (fn.label, file) for part, file, _ in files for fn in part.footnotes
-    }
-    # footnote id -> file holding its marker, for the link back
-    sources = {
-        int(m.group(1)): file
-        for part, file, _ in files
-        for p in part.paragraphs
-        for m in FOOTNOTE_REF.finditer(p.text)
-    }
+    # All footnotes go to one notes file at the end of the book, numbered
+    # 1, 2, 3 … in reading order: the PDF's own labels restart on every
+    # page or chapter, or are asterisks, and wouldn't be unique.
+    numbers, sources = _note_numbers(files, above)
+    by_id = {fn.id: fn for ch in chapters for fn in ch.footnotes}
+    for fid in by_id:  # a note whose marker was lost still gets listed
+        numbers.setdefault(fid, len(numbers) + 1)
     items: list[epub.EpubHtml] = []
     for part, file, first in files:
         item = epub.EpubHtml(title=part.title, file_name=file, lang=meta.language)
         item.content = _chapter_html(
             part,
             file,
-            targets,
-            sources,
+            numbers,
             continued=not first,
             scales=scales,
             above=above.get(file, []),
@@ -207,8 +203,19 @@ def build_epub(
         item.add_item(style)
         book.add_item(item)
         items.append(item)
+    toc = _toc(chapters, first_file)
+    if by_id:
+        notes = epub.EpubHtml(
+            uid="notes", title=NOTES_TITLE, file_name=NOTES_FILE, lang=meta.language
+        )
+        ordered = sorted(by_id.values(), key=lambda fn: numbers[fn.id])
+        notes.content = _notes_html(ordered, numbers, sources)
+        notes.add_item(style)
+        book.add_item(notes)
+        items.append(notes)
+        toc.append(epub.Link(NOTES_FILE, NOTES_TITLE, "notes"))
 
-    book.toc = _toc(chapters, first_file)
+    book.toc = toc
     book.add_item(epub.EpubNcx())
     book.add_item(epub.EpubNav())
     front: list[epub.EpubHtml | str] = []
@@ -320,6 +327,58 @@ def _italic_parens(text: str) -> str:
     return _PARENS.sub(lambda m: f"{ITALIC_ON}{m.group()}{ITALIC_OFF}", text)
 
 
+NOTES_FILE = "notes.xhtml"
+NOTES_TITLE = "შენიშვნები"
+
+
+def _note_numbers(
+    files: list[tuple[Chapter, str, bool]], above: dict[str, list[Chapter]]
+) -> tuple[dict[int, int], dict[int, str]]:
+    """Footnote id -> its number in reading order, and -> the file of its marker."""
+    numbers: dict[int, int] = {}
+    sources: dict[int, str] = {}
+    for part, file, first in files:
+        texts = [c.heading for c in above.get(file, [])]
+        if first:
+            texts.append(part.heading)
+        texts += [p.text for p in part.paragraphs]
+        for text in texts:
+            for m in FOOTNOTE_REF.finditer(text or ""):
+                fid = int(m.group(1))
+                if fid not in numbers:
+                    numbers[fid] = len(numbers) + 1
+                    sources[fid] = file
+    return numbers, sources
+
+
+def _notes_html(
+    footnotes: list[Footnote], numbers: dict[int, int], sources: dict[int, str]
+) -> str:
+    """The notes at the end of the book; each number links back to its marker."""
+    parts = [
+        '<section class="endnotes" epub:type="endnotes" role="doc-endnotes">',
+        f"<h1>{NOTES_TITLE}</h1>",
+        '<ol class="notes">',
+    ]
+    for fn in footnotes:
+        n = numbers[fn.id]
+        text = _styled(fn.text, lambda t: FOOTNOTE_REF.sub("", escape(t)))
+        if fn.id in sources:
+            back = f"{sources[fn.id]}#noteref{n}"
+            parts.append(
+                f'<li id="note{n}" epub:type="endnote">'
+                f'<a class="backlink" href="{back}" role="doc-backlink">{n}.</a> {text} '
+                f'<a class="backlink" href="{back}" role="doc-backlink" '
+                f'aria-label="უკან ტექსტში">\u21a9\ufe0e</a></li>'
+            )
+        else:
+            parts.append(
+                f'<li id="note{n}" epub:type="endnote">{n}. {text}</li>'
+            )
+    parts += ["</ol>", "</section>"]
+    return "\n".join(parts)
+
+
 TocEntry = Any  # epub.Link, or (epub.Section, [entries]) for one with children
 
 
@@ -377,8 +436,7 @@ def _styled(text: str, render: Callable[[str], str]) -> str:
 def _chapter_html(
     chapter: Chapter,
     file: str,
-    targets: dict[int, tuple[str, str]],
-    sources: dict[int, str] | None = None,
+    numbers: dict[int, int],
     continued: bool = False,
     scales: dict[str, float] | None = None,
     above: list[Chapter] | None = None,
@@ -396,12 +454,12 @@ def _chapter_html(
         """Escape text and turn footnote tokens into EPUB 3 noteref links."""
 
         def link(m: re.Match[str]) -> str:
-            fid = int(m.group(1))
-            label, target = targets.get(fid, ("?", file))
-            href = f"#fn{fid}" if target == file else f"{target}#fn{fid}"
+            n = numbers.get(int(m.group(1)))
+            if n is None:
+                return ""
             return (
-                f'<a class="noteref" epub:type="noteref" role="doc-noteref" id="fnref{fid}" '
-                f'href="{href}"><sup>{escape(label)}</sup></a>'
+                f'<a class="noteref" epub:type="noteref" role="doc-noteref" id="noteref{n}" '
+                f'href="{NOTES_FILE}#note{n}"><sup>{n}</sup></a>'
             )
 
         def picture(m: re.Match[str]) -> str:
@@ -464,16 +522,4 @@ def _chapter_html(
                 parts.append(f"<p>{inline(paragraph.text)}</p>")
     if in_quote:
         parts.append("</blockquote>")
-    if chapter.footnotes:
-        parts.append('<section class="footnotes" epub:type="footnotes">')
-        for fn in chapter.footnotes:
-            source = (sources or {}).get(fn.id, file)
-            back = f"#fnref{fn.id}" if source == file else f"{source}#fnref{fn.id}"
-            parts.append(
-                f'<aside epub:type="footnote" role="doc-footnote" id="fn{fn.id}"><p>'
-                f'<a href="{back}">{escape(fn.label)}</a> {inline(fn.text)} '
-                f'<a class="backlink" href="{back}" role="doc-backlink">\u21a9\ufe0e</a>'
-                "</p></aside>"
-            )
-        parts.append("</section>")
     return "\n".join(parts)
