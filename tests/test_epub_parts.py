@@ -45,31 +45,50 @@ def test_never_cuts_inside_block_quote() -> None:
     assert sizes(parts) == [["text", "verse", "verse"], ["text"]]
 
 
-def test_footnotes_go_to_the_chapter_end() -> None:
-    ch = Chapter(
-        title="t",
-        paragraphs=[para(0, text=f"ა{footnote_ref(1)}" + "ა" * 50), para(0, S), para(0, text="ბ")],
-        footnotes=[Footnote(id=1, label="1", text="შენიშვნა", page=0)],
-    )
-    parts = split_parts(ch, budget=100)
-    assert [len(p.footnotes) for p in parts] == [0, 1]
+def test_notes_are_numbered_in_reading_order_across_chapters() -> None:
+    # Labels restart per chapter and asterisks repeat; the book numbers them 1, 2, 3.
+    chapters = [
+        Chapter(
+            title="ა",
+            paragraphs=[para(0, text=f"ა{footnote_ref(1)} ბ{footnote_ref(2)}")],
+            footnotes=[
+                Footnote(id=1, label="*", text="პირველი", page=0),
+                Footnote(id=2, label="**", text="მეორე", page=0),
+            ],
+        ),
+        Chapter(
+            title="ბ",
+            paragraphs=[para(0, text=f"გ{footnote_ref(3)}")],
+            footnotes=[Footnote(id=3, label="*", text="მესამე", page=1)],
+        ),
+    ]
+    with zipfile.ZipFile(io.BytesIO(build_epub(chapters, title="t"))) as z:
+        second = z.read("EPUB/chapter_002.xhtml").decode()
+        notes = z.read("EPUB/notes.xhtml").decode()
+        opf = z.read("EPUB/content.opf").decode()
+    assert 'id="noteref3" href="notes.xhtml#note3"><sup>3</sup></a>' in second
+    assert notes.index("პირველი") < notes.index("მეორე") < notes.index("მესამე")
+    assert 'href="chapter_002.xhtml#noteref3"' in notes
+    spine = opf[opf.index("<spine"):]
+    assert spine.index('idref="notes"') > spine.index('idref="chapter_')
 
 
-def test_footnote_links_cross_parts_both_ways() -> None:
+def test_note_links_from_a_later_part_of_a_long_chapter() -> None:
     long = Chapter(
         title="t",
         paragraphs=[
-            para(0, text=f"ა{footnote_ref(1)}" + "ა" * 30_000),
-            *[p for _ in range(4) for p in (para(0, S), para(0, text="ბ" * 30_000))],
+            *[p for _ in range(4) for p in (para(0, text="ბ" * 30_000), para(0, S))],
+            para(0, text=f"ა{footnote_ref(1)}"),
         ],
         footnotes=[Footnote(id=1, label="1", text="შენიშვნა", page=0)],
     )
     with zipfile.ZipFile(io.BytesIO(build_epub([long], title="t"))) as z:
         names = sorted(n for n in z.namelist() if "chapter_" in n)
-        first, last = z.read(names[0]).decode(), z.read(names[-1]).decode()
+        last = z.read(names[-1]).decode()
+        notes = z.read("EPUB/notes.xhtml").decode()
     assert len(names) > 1
-    assert f'href="{names[-1].removeprefix("EPUB/")}#fn1"' in first
-    assert 'href="chapter_001.xhtml#fnref1"' in last and 'id="fn1"' not in first
+    assert 'href="notes.xhtml#note1"' in last
+    assert f'href="{names[-1].removeprefix("EPUB/")}#noteref1"' in notes
 
 
 def test_epub_parts_share_one_toc_entry() -> None:

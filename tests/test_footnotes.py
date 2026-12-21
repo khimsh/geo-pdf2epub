@@ -82,7 +82,7 @@ def test_footnote_ids_are_unique_when_labels_restart() -> None:
     assert refs == ["1", "2"]
 
 
-def test_epub_renders_noteref_and_footnote() -> None:
+def test_epub_renders_noteref_and_endnote() -> None:
     lines = [
         *body(0, "შებმული სიმიტარი9 და სიმდიდრე."),
         line(0, 520, "9 სიმიტარი – მოხრილი ხმალი.", 10.2),
@@ -90,12 +90,17 @@ def test_epub_renders_noteref_and_footnote() -> None:
     result = convert_lines(lines, title="t")
     with zipfile.ZipFile(io.BytesIO(result.epub)) as z:
         html = z.read("EPUB/chapter_001.xhtml").decode()
+        notes = z.read("EPUB/notes.xhtml").decode()
+        nav = z.read("EPUB/nav.xhtml").decode()
+    # The PDF's label (9) is replaced by the note's number in the book.
     assert (
-        'სიმიტარი<a class="noteref" epub:type="noteref" role="doc-noteref" id="fnref1" href="#fn1">'
-        "<sup>9</sup></a> და" in html
+        'სიმიტარი<a class="noteref" epub:type="noteref" role="doc-noteref" id="noteref1" '
+        'href="notes.xhtml#note1"><sup>1</sup></a> და' in html
     )
-    assert '<aside epub:type="footnote" role="doc-footnote" id="fn1">' in html
-    assert "სიმიტარი – მოხრილი ხმალი." in html
+    assert "სიმიტარი – მოხრილი ხმალი." not in html
+    assert '<li id="note1" epub:type="endnote">' in notes
+    assert 'href="chapter_001.xhtml#noteref1" role="doc-backlink">1.</a> სიმიტარი – მოხრილი ხმალი.' in notes
+    assert 'href="notes.xhtml"' in nav
     assert "" not in html
 
 
