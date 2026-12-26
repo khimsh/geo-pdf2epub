@@ -413,7 +413,7 @@ def large_epigraphs(lines: list[RawLine], layout: Layout) -> tuple[set[int], set
 
 
 def build_paragraphs(
-    lines: list[RawLine], chapter_lines: Collection[int] = ()
+    lines: list[RawLine], chapter_lines: Collection[int] = (), whole_titles: bool = False
 ) -> tuple[list[Paragraph], list[Note]]:
     """Group consecutive lines into paragraphs.
 
@@ -431,7 +431,8 @@ def build_paragraphs(
 
     Lines are joined with a space, or across a hyphen by `Dehyphenator`,
     which uses word counts from the whole book. `chapter_lines` (indexes
-    into `lines`, e.g. from bookmarks) are headings whatever they look like.
+    into `lines`, e.g. from bookmarks) are headings whatever they look like; with
+    `whole_titles` each is a complete title, joined with nothing.
     """
     keep = [i for i, line in enumerate(lines) if line.text.strip()]
     wanted = set(chapter_lines)
@@ -613,6 +614,7 @@ def build_paragraphs(
             and not new_page
             and abs(line.font_size - prev.font_size) < 0.5
             and line.y0 - prev.y0 <= 2 * line.font_size
+            and not (whole_titles and (i in forced or i - 1 in forced))
         )
         carries_on = (
             kind == ParagraphKind.TEXT

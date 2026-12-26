@@ -3,11 +3,9 @@ mirrored margins (all from Wilde's "სალომე", 1920s magazine scan).""
 
 from __future__ import annotations
 
-from dataclasses import replace
-
 from geo_pdf2epub.clean import remove_page_furniture
 from geo_pdf2epub.extract import drop_overprints
-from geo_pdf2epub.legacy import table_for, to_unicode, unknown_fonts
+from geo_pdf2epub.legacy import table_for, to_unicode
 from geo_pdf2epub.models import BOLD_OFF, BOLD_ON, RawLine
 from geo_pdf2epub.paragraphs import align_mirrored_margins
 
@@ -36,29 +34,6 @@ def test_dumba_is_shifted_by_one() -> None:
     assert to_unicode("hfpnfusjvmj!qsphsftjb/", "DumbaNusx") == "გეომეტრიული პროგრესია."
     assert to_unicode(")$$2/9.2/29*;", "ABCDEF+DumbaNusx") == "(№№1.8-1.18):"
     assert to_unicode("hbotb{Swsfcb", "DumbaMtavr") == "განსაზღვრება"
-
-
-def _in_font(font: str, text: str) -> list[RawLine]:
-    return [replace(row(0, 20.0 * i, text), font=font) for i in range(20)]
-
-
-def test_unknown_old_font_is_reported() -> None:
-    latin = "moZraobas vxvdebiT bunebaSi, yoveldRiur cxovrebaSi"
-    assert unknown_fonts(_in_font("ABCDEF+SomeNusx", latin)) == ["SomeNusx"]
-    assert unknown_fonts(_in_font("Shifted", "hfpnfusjvmj!qsphsftjb!eb!njtj!Uwjtfcfcj")) == ["Shifted"]
-    assert unknown_fonts(_in_font("Cyr", "ìïäëèå æîïèï ëìêïî ðòîíò")) == ["Cyr"]
-
-
-def test_other_text_is_not_an_old_font() -> None:
-    for text in (
-        "The quick brown fox jumps over the lazy dog",
-        "Élève très âgé déjà rentré à la forêt près du château",
-        "მოძრაობას ვხვდებით ბუნებაში moZraobas vxvdebiT bunebaSi",
-        "PARNASSUS BOOKS, Bel Canto, XIV arctgx",
-    ):
-        assert unknown_fonts(_in_font("Times", text)) == []
-    assert unknown_fonts(_in_font("AcadNusx", "moZraobas vxvdebiT bunebaSi")) == []  # known
-    assert unknown_fonts(_in_font("Times", "moZraoba")[:5]) == []  # too little to tell
 
 
 def test_overprinted_line_is_kept_once_and_bold() -> None:

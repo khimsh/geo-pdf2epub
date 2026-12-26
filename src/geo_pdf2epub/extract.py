@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from collections import Counter
+from collections import Counter, defaultdict
+from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any
 
@@ -82,14 +83,19 @@ def page_count(pdf_bytes: bytes) -> int:
 
 
 def extract_lines(
-    pdf_bytes: bytes, pages: list[int] | None = None, fixed: Counter[str] | None = None
+    pdf_bytes: bytes,
+    pages: list[int] | None = None,
+    fixed: Counter[str] | None = None,
+    old: legacy.OldFonts | None = None,
 ) -> list[RawLine]:
     """Return every text line in reading order (page, then top to bottom).
 
     `pages` limits extraction to those 0-based page indexes. Letters read
     from a font's own table instead of the PDF's broken one (GlyphFixer)
-    are counted per font in `fixed`.
+    are counted per font in `fixed`. `old` is the result of `old_fonts`,
+    worked out here if not given.
     """
+    tables = (old or old_fonts(pdf_bytes)).tables
     lines: list[RawLine] = []
     with open_pdf(pdf_bytes) as doc:
         fixer = GlyphFixer(doc)
@@ -97,7 +103,7 @@ def extract_lines(
         indexes = pages if pages is not None else range(doc.page_count)
         for index in indexes:
             page = doc[index]
-            found = _page_lines(page, index, fixer.page(page))
+            found = _page_lines(page, index, fixer.page(page), tables)
             if index in pictured:
                 found = merge_split_lines(
                     add_lines(found, picture_lines(page, index, pictured[index]))
@@ -221,7 +227,10 @@ class GlyphFixer:
 
 
 def _page_lines(
-    page: pymupdf.Page, index: int, fixes: dict[Origin, str] | None = None
+    page: pymupdf.Page,
+    index: int,
+    fixes: dict[Origin, str] | None = None,
+    tables: Mapping[str, dict[str, str]] | None = None,
 ) -> list[RawLine]:
     # "rawdict" has per-character boxes, needed to see slanted (fake italic) text.
     data: dict[str, Any] = page.get_text("rawdict", sort=True)
@@ -232,7 +241,9 @@ def _page_lines(
         for line in block["lines"]:
             upright = tuple(line["dir"]) == (1.0, 0.0)
             spans = [
-                part for s in line["spans"] for part in split_slanted(s, upright, fixes or {})
+                part
+                for s in line["spans"]
+                for part in split_slanted(s, upright, fixes, (tables or {}).get(_font_name(s["font"])))
             ]
             raw = _make_line({"bbox": line["bbox"], "spans": spans}, index)
             if raw is not None:
@@ -464,17 +475,20 @@ def char_slant(char: dict[str, Any], span: dict[str, Any]) -> float:
 
 
 def split_slanted(
-    span: dict[str, Any], upright: bool = True, fixes: dict[Origin, str] | None = None
+    span: dict[str, Any],
+    upright: bool = True,
+    fixes: dict[Origin, str] | None = None,
+    table: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Turn a rawdict span into "dict"-style spans, split where slant changes.
 
     Each part gets "text" and a "slanted" flag; spaces join the run they're in.
-    `fixes` are letters by position from GlyphFixer.
+    `fixes` are letters by position from GlyphFixer; `table` translates a
+    pre-Unicode Georgian font (legacy.py).
     """
     parts: list[dict[str, Any]] = []
-    table = legacy.table_for(span["font"]) or {}  # pre-Unicode Georgian font
     for char in span["chars"]:
-        c: str = table.get(char["c"], char["c"])
+        c: str = table.get(char["c"], char["c"]) if table else char["c"]
         if fixes:
             c = fixes.get(_origin(*char["origin"]), c)
         if not c:
@@ -633,16 +647,31 @@ def _image_bytes(doc: pymupdf.Document, xref: int) -> tuple[bytes, str] | None:
         return None  # damaged or unsupported picture: leave it out
 
 
-def legacy_fonts(pdf_bytes: bytes) -> list[str]:
-    """Names of pre-Unicode Georgian fonts used in the PDF (see legacy.py)."""
-    names: set[str] = set()
+# This much of a font's text is enough to recognise it by.
+_FONT_SAMPLE = 20_000
+
+
+def _font_name(name: str) -> str:
+    """A font's name without the subset prefix ("ABCDEF+")."""
+    return name.split("+", 1)[-1]
+
+
+def old_fonts(pdf_bytes: bytes) -> legacy.OldFonts:
+    """The PDF's pre-Unicode Georgian fonts, recognised by their text."""
+    texts: defaultdict[str, list[str]] = defaultdict(list)
+    sizes: Counter[str] = Counter()
     with open_pdf(pdf_bytes) as doc:
         for page in doc:
-            for font in page.get_fonts():
-                name = font[3].split("+", 1)[-1]
-                if legacy.table_for(name):
-                    names.add(name)
-    return sorted(names)
+            fonts = {_font_key(font[3]) for font in page.get_fonts()}
+            if fonts and all(sizes[f] >= _FONT_SAMPLE for f in fonts):
+                continue  # nothing new to learn here
+            data: dict[str, Any] = page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT)
+            for block in data["blocks"]:
+                for line in block.get("lines", []):
+                    for span in line["spans"]:
+                        texts[_font_name(span["font"])].append(span["text"])
+                        sizes[_font_key(span["font"])] += len(span["text"])
+    return legacy.recognise({font: "\n".join(parts) for font, parts in texts.items()})
 
 
 def pdf_bookmarks(pdf_bytes: bytes) -> list[Bookmark]:

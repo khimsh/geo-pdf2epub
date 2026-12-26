@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .bookmarks import norm
 from .messages import note
@@ -32,6 +32,63 @@ def _chapter_size(headings: list[Paragraph]) -> float | None:
     sizes = Counter(round(p.font_size, 1) for p in headings)
     repeated = [(n, size) for size, n in sizes.items() if n >= 2]
     return max(repeated)[1] if repeated else None
+
+
+# A title has a word in it, or is a bare number: "ბაღი", "IV", "12.".
+_WORD = re.compile(r"[^\W\d_]{2,}")
+_NUMERAL = re.compile(r"\W*(?:\d{1,3}|[IVXLC]+)\W*")
+# A chapter's number without its title: "5. თავი", "თავი V".
+_BARE = re.compile(r"\W*(?:(?:\d{1,3}|[IVXLC]+|თავი|ნაწილი)\W*)+")
+# A heading repeated this often is a label inside chapters ("სავარჯიშოები").
+_LABEL_TIMES = 3
+# This many chapters found by size alone, half of them this short (letters),
+# are not chapters.
+_MANY = 20
+_SHORT = 150
+
+
+def _has_words(text: str) -> bool:
+    text = FOOTNOTE_REF.sub("", plain(text))
+    if _WORD.search(text) is not None:
+        return True
+    return re.fullmatch(r"[^\W\d_]", text.strip()) is not None or (
+        _NUMERAL.fullmatch(text) is not None and re.search(r"[()\[\]{}=+]", text) is None
+    )
+
+
+def _lead(text: str) -> str:
+    """What a heading opens with: "განსაზღვრება. ორ რიცხვს..." is headed
+    "განსაზღვრება". The whole heading if that has no word ("§3.")."""
+    first = re.split(r"[.:]", plain(text), maxsplit=1)[0]
+    return norm(first if _WORD.search(first) else text)
+
+
+def _labels(headings: list[Paragraph]) -> dict[str, int]:
+    """What headings open with too often to be chapters, and how often.
+
+    Numbers repeat in every part, and so do titles like "თავი I" and
+    "მოქმედება პირველი": those are chapters all the same.
+    """
+    times = Counter(
+        _lead(p.text)
+        for p in headings
+        if not _NUMERAL.fullmatch(plain(p.text)) and _rank(plain(p.text)) is None
+    )
+    return {title: n for title, n in times.items() if title and n >= _LABEL_TIMES}
+
+
+def _too_short(paragraphs: list[Paragraph], size: float) -> int:
+    """How many chapters headings of `size` would make, if too short to be real."""
+    lengths: list[int] = []
+    for p in paragraphs:
+        if p.kind == ParagraphKind.HEADING and abs(p.font_size - size) < 0.3:
+            lengths.append(0)
+        elif lengths:
+            lengths[-1] += len(plain(p.text))
+    filled = sorted(n for n in lengths if n)
+    if len(filled) >= _MANY and filled[len(filled) // 2] < _SHORT:
+        return len(lengths)
+    return 0
 
 
 # Title words by depth: a book holds parts (or a play acts), which hold
@@ -96,6 +153,7 @@ def split_chapters(
     default_title: str,
     footnotes: list[Footnote] | None = None,
     bookmark_levels: Mapping[str, int] | None = None,
+    listed: Mapping[tuple[int, str], int] | None = None,
 ) -> tuple[list[Chapter], list[Note]]:
     """Group paragraphs under chapter headings.
 
@@ -108,17 +166,49 @@ def split_chapters(
     section named `default_title`. Scene breaks right after a heading are
     dropped. Each chapter gets its level in the table of contents (see
     `_levels`); an act right before its first scene is an empty chapter.
+
+    Size alone is a guess, so it is checked: a heading needs words or a
+    number, one that keeps repeating is a label inside chapters, and very
+    many very short chapters are none at all. When the book's own table of
+    contents names the chapters (`listed`: page and title -> level), size
+    isn't used, and their titles are complete: no subtitle joins them. A
+    chapter that is only a number so far ("თავი 5") takes such a title.
     """
-    headings = [p for p in paragraphs if p.kind == ParagraphKind.HEADING]
-    level = _chapter_size(headings)
-    marked = {norm(t): lv for t, lv in (bookmark_levels or {}).items()}
     notes: list[Note] = []
+    wordless = [p for p in paragraphs if p.kind == ParagraphKind.HEADING and not _has_words(p.text)]
+    if wordless:
+        first = plain(wordless[0].text)
+        notes.append(
+            note(wordless[0].page, NoteKind.HEADING, "heading.no_words", first, n=len(wordless))
+        )
+        gone = set(map(id, wordless))
+        paragraphs = [
+            replace(p, kind=ParagraphKind.TEXT) if id(p) in gone else p for p in paragraphs
+        ]
+    headings = [p for p in paragraphs if p.kind == ParagraphKind.HEADING]
+    labels = _labels(headings)
+    level = None if listed is not None else _chapter_size([p for p in headings if _lead(p.text) not in labels])
+    if level is not None and (n := _too_short(paragraphs, level)):
+        notes.append(note(headings[0].page, NoteKind.HEADING, "chapter.too_many", "", n=n))
+        level = None
+    marked = {norm(t): lv for t, lv in (bookmark_levels or {}).items()}
+    told: set[str] = set()  # labels already reported
+
+    def listed_level(p: Paragraph) -> int | None:
+        return (listed or {}).get((p.page, norm(p.text)))
 
     def starts_chapter(p: Paragraph) -> bool:
         if p.kind != ParagraphKind.HEADING:
             return False
         by_size = level is not None and abs(p.font_size - level) < 0.3
-        by_text = is_chapter_text(p.text) or norm(p.text) in marked
+        by_text = is_chapter_text(p.text) or norm(p.text) in marked or listed_level(p) is not None
+        if by_size and not by_text and (title := _lead(p.text)) in labels:
+            if title not in told:
+                told.add(title)
+                notes.append(
+                    note(p.page, NoteKind.HEADING, "chapter.label", title, n=labels[title])
+                )
+            return False
         if by_size and not by_text:
             notes.append(
                 note(p.page, NoteKind.HEADING, "chapter.by_size", plain(p.text), size=level)
@@ -128,11 +218,22 @@ def split_chapters(
     chapters: list[Chapter] = []
     keys: list[_Key] = []  # how deep each chapter sits, from bookmarks and title words
     front: list[Paragraph] = []
+    complete = False  # the last chapter's title is a whole one from `listed`
     for p in paragraphs:
         # The title for the table of contents: no footnote marks ("ბაღი71").
         text = " ".join(FOOTNOTE_REF.sub("", plain(p.text)).split())
         styled = " ".join(without_bold(p.text).split())
         current = chapters[-1].paragraphs if chapters else front
+        if p.kind == ParagraphKind.HEADING and (depth := listed_level(p)) is not None:
+            if chapters and not current and _BARE.fullmatch(chapters[-1].title):
+                chapters[-1].title = f"{chapters[-1].title.rstrip('.')}. {text}"
+                chapters[-1].heading = f"{chapters[-1].heading.rstrip('.')}. {styled}"
+                keys[-1] = _Key(depth, None)
+            else:
+                chapters.append(Chapter(title=text, heading=styled))
+                keys.append(_Key(depth, None))
+            complete = True
+            continue
         if p.kind == ParagraphKind.HEADING and chapters and not current:
             # The rest of a bookmarked title printed on two lines: "რომეო" /
             # "და ჯულიეტა" for the bookmark "რომეო და ჯულიეტა".
@@ -146,6 +247,7 @@ def split_chapters(
             p.kind == ParagraphKind.HEADING
             and chapters
             and not current
+            and not complete
             and not is_chapter_text(text)
             and norm(text) not in marked
         )
@@ -156,6 +258,7 @@ def split_chapters(
         if starts_chapter(p):
             chapters.append(Chapter(title=text, heading=styled))
             keys.append(_Key(marked.get(norm(text)), _rank(text)))
+            complete = False
             continue
         if p.kind == ParagraphKind.SCENE_BREAK and not current:
             continue  # nothing to separate yet

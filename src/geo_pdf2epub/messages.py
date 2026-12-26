@@ -131,9 +131,31 @@ MESSAGES: dict[str, dict[Lang, Template]] = {
         "en": "bookmarked chapter title not found on its page: ignored",
         "ka": "სანიშნის სათაური თავის გვერდზე ვერ მოიძებნა: უგულებელყოფილია",
     },
+    "contents": {
+        "en": "chapters taken from the printed table of contents: {used} of {total} found "
+        "(the list itself is left out)",
+        "ka": "თავები აღებულია წიგნის სარჩევიდან: ნაპოვნია {used}, სულ {total} "
+        "(თავად სია გამოტოვებულია)",
+    },
+    "contents.not_found": {
+        "en": "listed in the printed table of contents, but not found in the text",
+        "ka": "წიგნის სარჩევშია, მაგრამ ტექსტში ვერ მოიძებნა",
+    },
     "dictionary": {
-        "en": "dictionary: {letters} letters and {sections} sections became chapters",
-        "ka": "ლექსიკონი: თავებად იქცა {letters} ასო და {sections} განყოფილება",
+        "en": "dictionary: {n} letters became chapters",
+        "ka": "ლექსიკონი: თავებად იქცა {n} ასო",
+    },
+    "chapter.label": {
+        "en": "not a chapter: the same heading comes {n} times",
+        "ka": "თავი არ არის: ეს სათაური {n}-ჯერ მეორდება",
+    },
+    "heading.no_words": {
+        "en": "{n} large lines without words (formulas, signs) are not headings",
+        "ka": "{n} დიდი სტრიქონი უსიტყვოდ (ფორმულა, ნიშნები): სათაური არ არის",
+    },
+    "chapter.too_many": {
+        "en": "{n} headings of one size make chapters too short to be real: left as headings",
+        "ka": "{n} ერთი ზომის სათაური ზედმეტად მოკლე თავებს ქმნის: დარჩა ქვესათაურებად",
     },
     "chapter.by_size": {
         "en": "chapter: same size as other chapter headings ({size}pt)",

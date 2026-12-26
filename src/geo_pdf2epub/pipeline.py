@@ -9,11 +9,11 @@ from . import bookmarks as bookmarks_
 from . import (
     chapters,
     clean,
+    contents,
     dictionary,
     epub,
     extract,
     footnotes,
-    legacy,
     metadata,
     paragraphs,
     spacing,
@@ -69,8 +69,8 @@ def convert(
     if cover_page is not None and not 0 <= cover_page < pages:
         raise extract.PdfError(f"cover page {cover_page + 1} is past the end: the PDF has {pages} pages")
     fixed: Counter[str] = Counter()
-    lines = extract.extract_lines(pdf_bytes, fixed=fixed)
-    unknown_fonts = legacy.unknown_fonts(lines)
+    old = extract.old_fonts(pdf_bytes)
+    lines = extract.extract_lines(pdf_bytes, fixed=fixed, old=old)
     if _text_chars(lines) < MIN_CHARS_PER_PAGE * pages:
         raise extract.PdfError(
             "the PDF has (almost) no text: probably scanned page images, which need OCR first"
@@ -98,10 +98,10 @@ def convert(
             else None
         ),
     )
-    if fonts := extract.legacy_fonts(pdf_bytes):
-        result.notes.insert(0, note(0, NoteKind.OTHER, "legacy.fonts", ", ".join(fonts)))
-    if unknown_fonts:
-        names = ", ".join(unknown_fonts)
+    if old.tables:
+        result.notes.insert(0, note(0, NoteKind.OTHER, "legacy.fonts", ", ".join(old.tables)))
+    if old.unknown:
+        names = ", ".join(old.unknown)
         result.notes.insert(0, note(0, NoteKind.OTHER, "legacy.unknown", names, fonts=names))
     for font, n in fixed.items():
         result.notes.insert(0, note(0, NoteKind.OTHER, "text.font_table", font, n=n))
@@ -201,10 +201,19 @@ def convert_lines(
     notes += n
     chapter_lines, n = bookmarks_.find_title_lines(lines, marks)
     notes += n
+    listed: dict[tuple[int, str], int] | None = None  # chapters named by the printed contents
     if not chapter_lines:
-        chapter_lines, n = dictionary.chapter_lines(lines)
+        printed, n = contents.use(lines)
         notes += n
-    paras, n = paragraphs.build_paragraphs(lines, chapter_lines)
+        if printed is not None:
+            lines, chapter_lines = printed.lines, printed.titles
+        deepest = max((m.level for m in chapter_lines.values()), default=0)
+        letters, n = dictionary.letter_lines(lines, deepest + 1)
+        notes += n
+        chapter_lines = {**letters, **chapter_lines}
+        if printed is not None:
+            listed = {(m.page, bookmarks_.norm(m.title)): m.level for m in chapter_lines.values()}
+    paras, n = paragraphs.build_paragraphs(lines, chapter_lines, whole_titles=listed is not None)
     notes += n
     if spots:
         layout = paragraphs.Layout.of([ln for ln in lines if ln.text.strip()])
@@ -221,6 +230,7 @@ def convert_lines(
             **{m.title: m.level for m in chapter_lines.values()},
             **{lines[i].text: m.level for i, m in chapter_lines.items()},
         },
+        listed=listed,
     )
     notes += n
     if title_page:

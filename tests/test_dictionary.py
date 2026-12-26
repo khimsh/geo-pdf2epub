@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from geo_pdf2epub.dictionary import chapter_lines
+from geo_pdf2epub.dictionary import letter_lines
 from geo_pdf2epub.models import RawLine
 from geo_pdf2epub.pipeline import convert_lines
 
@@ -37,10 +37,13 @@ def book(letters: str = LETTERS) -> list[RawLine]:
         centered(end, 58, "პოლიტიკური იდეოლოგიები"),
         centered(end, 70, "(ტერმინთა განმარტებანი)"),
         *entries(end, 110),
+        centered(end, 400, "ლიტერატურა"),
+        *entries(end, 430, 2),
         centered(end + 1, 58, "შინაარსი"),
         row(end + 1, 104, "1. განმარტებითი ლექსიკონი...............................1"),
         row(end + 1, 122, "2. პოლიტიკური იდეოლოგიები", x1=345),
         row(end + 1, 135, f"(ტერმინთა განმარტება)....................................{end + 1}"),
+        row(end + 1, 150, f"3. ლიტერატურა.................................{end + 1}"),
     ]
 
 
@@ -49,10 +52,9 @@ def test_letters_nest_under_their_section() -> None:
     assert [(c.level, c.title) for c in result.chapters] == [
         (1, "განმარტებითი ლექსიკონი"),
         *((2, letter) for letter in LETTERS),
-        (1, "პოლიტიკური იდეოლოგიები"),
-        (1, "შინაარსი"),
+        (1, "პოლიტიკური იდეოლოგიები (ტერმინთა განმარტებანი)"),
+        (1, "ლიტერატურა"),
     ]
-    assert "dictionary: 12 letters and 3 sections became chapters" in [n.decision for n in result.notes]
 
 
 def test_without_printed_contents_letters_are_the_chapters() -> None:
@@ -63,10 +65,10 @@ def test_without_printed_contents_letters_are_the_chapters() -> None:
 
 
 def test_letters_out_of_order_or_few_are_not_a_dictionary() -> None:
-    assert chapter_lines(book("მაგრადებულინო")) == ({}, [])  # decorated first letters
-    assert chapter_lines(book("აბგდ")) == ({}, [])
+    assert letter_lines(book("მაგრადებულინო")) == ({}, [])  # decorated first letters
+    assert letter_lines(book("აბგდ")) == ({}, [])
 
 
 def test_letters_off_center_are_not_a_dictionary() -> None:
     lines = [row(p, 82, a, x0=LEFT, x1=150) for p, a in enumerate(LETTERS)]
-    assert chapter_lines([*lines, *entries(0, 110)]) == ({}, [])
+    assert letter_lines([*lines, *entries(0, 110)]) == ({}, [])

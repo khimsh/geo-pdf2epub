@@ -1,19 +1,14 @@
-"""Chapters of a dictionary: its letters, and the sections it lists.
+"""The letters of a dictionary or glossary as chapters.
 
 A dictionary sets each letter alone and centered above its entries, in body
 type, so nothing but the alphabet tells it from ordinary text: a long run of
-such lines in alphabetical order is a dictionary's. Its sections
-("ფიგურალური სიტყვა-თქმანი") look like body text as well; they are read from
-the printed table of contents and matched to their title lines.
-
-Only used for books whose bookmarks name no chapters.
+such lines in alphabetical order is a dictionary's.
 """
 
 from __future__ import annotations
 
 import re
 
-from .bookmarks import norm
 from .messages import note
 from .models import Bookmark, Note, NoteKind, RawLine, plain
 
@@ -25,31 +20,15 @@ _OFF_CENTER = 10.0
 _LETTER = re.compile(r"[ა-ჰ]")
 # Unicode keeps the archaic letters after ჰ, so ა-ჰ is alphabetical.
 
-# "1. განმარტებითი ლექსიკონი.........3": title, dots, page number.
-_ENTRY = re.compile(r"(?P<title>.*?)\s*(?:\.\s?){4,}\s*(?P<page>\d+)")
-_NUMBER = re.compile(r"^\d+[.)]\s*")
-# A title's page in the PDF may be this far from its printed number: covers
-# and title pages are often not counted.
-_PAGE_SLACK = 20
 
-
-def chapter_lines(lines: list[RawLine]) -> tuple[dict[int, Bookmark], list[Note]]:
-    """Lines where a dictionary's sections (level 1) and letters (level 2) start."""
+def letter_lines(lines: list[RawLine], level: int = 1) -> tuple[dict[int, Bookmark], list[Note]]:
+    """Lines where a dictionary's letters start: line index -> bookmark."""
     letters = _letters(lines)
     if not letters:
         return {}, []
-    sections = _sections(lines)
-    marks = {i: Bookmark(2, plain(lines[i].text).strip(), lines[i].page) for i in letters}
-    marks |= {i: Bookmark(1, title, lines[i].page) for i, title in sections.items()}
-    found = note(
-        lines[letters[0]].page,
-        NoteKind.HEADING,
-        "dictionary",
-        ", ".join(marks[i].title for i in sorted(marks)),
-        letters=len(letters),
-        sections=len(sections),
-    )
-    return dict(sorted(marks.items())), [found]
+    marks = {i: Bookmark(level, plain(lines[i].text).strip(), lines[i].page) for i in letters}
+    names = ", ".join(m.title for m in marks.values())
+    return marks, [note(lines[letters[0]].page, NoteKind.HEADING, "dictionary", names, n=len(marks))]
 
 
 def _letters(lines: list[RawLine]) -> list[int]:
@@ -73,38 +52,3 @@ def _letters(lines: list[RawLine]) -> list[int]:
         last = text
         best = max(best, run, key=len)
     return best if len(best) >= MIN_LETTERS else []
-
-
-def _sections(lines: list[RawLine]) -> dict[int, str]:
-    """Title lines of the sections in the printed table of contents."""
-    entries: list[tuple[str, int]] = []  # title's first line, printed page
-    listed: list[int] = []  # lines of the table of contents
-    for i, line in enumerate(lines):
-        m = _ENTRY.fullmatch(plain(line.text).strip())
-        if not m:
-            continue
-        first = i
-        title = m["title"]
-        above = plain(lines[i - 1].text).strip() if i else ""
-        if not _NUMBER.match(title) and _NUMBER.match(above) and not _ENTRY.fullmatch(above):
-            first, title = i - 1, above  # a title on two lines, numbered on the first
-        entries.append((norm(_NUMBER.sub("", title)), int(m["page"])))
-        listed += [first, i]
-    if not entries:
-        return {}
-
-    found: dict[int, str] = {}
-    for title, printed in entries:
-        spots = [
-            i
-            for i, line in enumerate(lines)
-            if title and i not in listed and norm(line.text) == title
-            and abs(line.page + 1 - printed) <= _PAGE_SLACK
-        ]
-        if spots:
-            hit = min(spots, key=lambda i: abs(lines[i].page + 1 - printed))
-            found[hit] = plain(lines[hit].text).strip()
-    top = listed[0] - 1  # "სარჩევი" or "შინაარსი" above the list itself
-    if top >= 0 and norm(lines[top].text) in ("სარჩევი", "შინაარსი"):
-        found[top] = plain(lines[top].text).strip()
-    return found
