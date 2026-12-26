@@ -65,6 +65,7 @@ _NO_EPUB_SPOT = {
     "play.detected",
     "footnote.linked",
     "legacy.fonts",
+    "legacy.unknown",
     "para.ragged",
 }
 
@@ -78,6 +79,7 @@ _BOOK_WIDE = {
     "para.ragged",
     "play.detected",
     "legacy.fonts",
+    "legacy.unknown",
     "clean.page_numbers",
 }
 

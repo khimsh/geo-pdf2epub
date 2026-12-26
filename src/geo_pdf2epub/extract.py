@@ -477,6 +477,8 @@ def split_slanted(
         c: str = table.get(char["c"], char["c"])
         if fixes:
             c = fixes.get(_origin(*char["origin"]), c)
+        if not c:
+            continue  # an old font's character that prints as nothing
         slanted = upright and not c.isspace() and char_slant(char, span) >= _MIN_SLANT
         if parts and (c.isspace() or parts[-1]["slanted"] == slanted):
             parts[-1]["text"] += c

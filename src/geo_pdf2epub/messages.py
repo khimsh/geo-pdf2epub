@@ -278,6 +278,12 @@ MESSAGES: dict[str, dict[Lang, Template]] = {
         "en": "pre-Unicode Georgian font: text translated to Unicode",
         "ka": "ძველი (Unicode-მდელი) ქართული შრიფტი: ტექსტი Unicode-ში გადავიდა",
     },
+    "legacy.unknown": {
+        "en": "old Georgian font this program doesn't know ({fonts}): its text stayed in the wrong letters "
+        "and can't be read",
+        "ka": "ძველი ქართული შრიფტი, რომელსაც პროგრამა არ იცნობს ({fonts}): ტექსტი სხვა ასოებით დარჩა "
+        "და არ იკითხება",
+    },
     "play.detected": {
         "en": lambda p: f"play: {p['speeches']} speeches by {p['speakers']} speakers, "
         + ("speaker on a line of its own" if p["style"] == "own" else "speaker opening the speech"),

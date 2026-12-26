@@ -12,6 +12,7 @@ from . import (
     epub,
     extract,
     footnotes,
+    legacy,
     metadata,
     paragraphs,
     spacing,
@@ -68,6 +69,7 @@ def convert(
         raise extract.PdfError(f"cover page {cover_page + 1} is past the end: the PDF has {pages} pages")
     fixed: Counter[str] = Counter()
     lines = extract.extract_lines(pdf_bytes, fixed=fixed)
+    unknown_fonts = legacy.unknown_fonts(lines)
     if _text_chars(lines) < MIN_CHARS_PER_PAGE * pages:
         raise extract.PdfError(
             "the PDF has (almost) no text: probably scanned page images, which need OCR first"
@@ -97,6 +99,9 @@ def convert(
     )
     if fonts := extract.legacy_fonts(pdf_bytes):
         result.notes.insert(0, note(0, NoteKind.OTHER, "legacy.fonts", ", ".join(fonts)))
+    if unknown_fonts:
+        names = ", ".join(unknown_fonts)
+        result.notes.insert(0, note(0, NoteKind.OTHER, "legacy.unknown", names, fonts=names))
     for font, n in fixed.items():
         result.notes.insert(0, note(0, NoteKind.OTHER, "text.font_table", font, n=n))
     return result

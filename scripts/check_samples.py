@@ -1,4 +1,4 @@
-"""Convert every PDF in samples/ and compare with the last accepted results.
+"""Convert every PDF in samples/ (subfolders too) and compare with the last accepted results.
 
     uv run python scripts/check_samples.py            # check
     uv run python scripts/check_samples.py --update   # accept the current results
@@ -160,7 +160,7 @@ def main() -> int:
     parser.add_argument("books", nargs="*", help="only books whose file name contains this")
     args = parser.parse_args()
 
-    pdfs = sorted(SAMPLES.glob("*.pdf"))
+    pdfs = sorted(SAMPLES.rglob("*.pdf"))
     if args.books:
         pdfs = [p for p in pdfs if any(b in p.name for b in args.books)]
     if not pdfs:

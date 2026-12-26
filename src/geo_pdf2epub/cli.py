@@ -421,7 +421,7 @@ def _convert_one(task: _Task) -> _Done:
 
 
 # Notes about damage the reader would notice: printed, not only reported.
-_WARN = {"text.unmapped"}
+_WARN = {"text.unmapped", "legacy.unknown"}
 
 
 def _echo_done(done: _Done) -> None:
