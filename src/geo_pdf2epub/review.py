@@ -62,6 +62,7 @@ _NO_EPUB_SPOT = {
     "heading.in_opening",
     "bookmark.not_found",
     "bookmarks",
+    "dictionary",
     "play.detected",
     "footnote.linked",
     "legacy.fonts",
@@ -74,6 +75,7 @@ _NO_EPUB_SPOT = {
 _BOOK_WIDE = {
     "text.font_table",
     "bookmarks",
+    "dictionary",
     "footnote.linked",
     "chapters.none",
     "para.ragged",

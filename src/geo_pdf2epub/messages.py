@@ -131,6 +131,10 @@ MESSAGES: dict[str, dict[Lang, Template]] = {
         "en": "bookmarked chapter title not found on its page: ignored",
         "ka": "სანიშნის სათაური თავის გვერდზე ვერ მოიძებნა: უგულებელყოფილია",
     },
+    "dictionary": {
+        "en": "dictionary: {letters} letters and {sections} sections became chapters",
+        "ka": "ლექსიკონი: თავებად იქცა {letters} ასო და {sections} განყოფილება",
+    },
     "chapter.by_size": {
         "en": "chapter: same size as other chapter headings ({size}pt)",
         "ka": "თავი: იმავე ზომისაა, რაც სხვა თავების სათაურები ({size}pt)",

@@ -9,6 +9,7 @@ from . import bookmarks as bookmarks_
 from . import (
     chapters,
     clean,
+    dictionary,
     epub,
     extract,
     footnotes,
@@ -200,6 +201,9 @@ def convert_lines(
     notes += n
     chapter_lines, n = bookmarks_.find_title_lines(lines, marks)
     notes += n
+    if not chapter_lines:
+        chapter_lines, n = dictionary.chapter_lines(lines)
+        notes += n
     paras, n = paragraphs.build_paragraphs(lines, chapter_lines)
     notes += n
     if spots:
@@ -213,7 +217,7 @@ def convert_lines(
         paras,
         default_title=title,
         footnotes=fns,
-        bookmark_levels={  # titles found on their pages, merged where split
+        bookmark_levels={  # titles found in the text, merged where split
             **{m.title: m.level for m in chapter_lines.values()},
             **{lines[i].text: m.level for i, m in chapter_lines.items()},
         },
