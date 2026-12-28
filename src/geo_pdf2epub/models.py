@@ -36,6 +36,9 @@ class RawLine:
     font: str
     bold: bool = False
     italic: bool = False
+    # Numbers printed raised (superscript) in this line: footnote markers,
+    # whatever the spacing around them.
+    raised: tuple[str, ...] = ()
 
     @property
     def width(self) -> float:
@@ -331,4 +334,6 @@ def lines_to_json(lines: list[RawLine]) -> str:
 
 
 def lines_from_json(data: str) -> list[RawLine]:
-    return [RawLine(**item) for item in json.loads(data)]
+    return [
+        RawLine(**{**item, "raised": tuple(item.get("raised", ()))}) for item in json.loads(data)
+    ]

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import zipfile
+from dataclasses import replace
 
 from geo_pdf2epub.footnotes import extract_footnotes
 from geo_pdf2epub.models import FOOTNOTE_REF, NoteKind, RawLine, footnote_ref
@@ -195,3 +196,77 @@ def test_scene_mark_at_page_bottom_is_not_an_asterisk_footnote() -> None:
     lines = [*body(0, "სიტყვა* აქ."), line(0, 520, "* * *", 10.2)]
     kept, fns, _ = extract_footnotes(lines)
     assert fns == [] and kept[-1].text == "* * *"
+
+
+# --- numbers the PDF prints raised, with odd spacing ------------------------
+
+
+def raised(page: int, text: str, *labels: str) -> list[RawLine]:
+    lines = body(page, text)
+    return [*lines[:-1], replace(lines[-1], raised=labels)]
+
+
+def test_raised_marker_after_a_space() -> None:
+    lines = [*raised(0, "შენი ბრაზის გამო 3 ", "3"), line(0, 520, "3 ლექსიდან.", 10.0)]
+    kept, fns, _ = extract_footnotes(lines)
+    assert [(f.label, f.text) for f in fns] == [("3", "ლექსიდან.")]
+    assert kept[-1].text.strip() == f"შენი ბრაზის გამო{footnote_ref(1)}"
+
+
+def test_raised_marker_after_a_space_is_not_the_last_pages_continuation() -> None:
+    lines = [
+        *raised(0, "დავბრუნდი2", "2"),
+        small(0, 520, "2 ერთი ლექსიდან."),
+        *raised(1, "ბრაზის გამო 3", "3"),
+        small(1, 520, "3 მეორე ლექსიდან."),
+    ]
+    _, fns, _ = extract_footnotes(lines)
+    assert [f.text for f in fns] == ["ერთი ლექსიდან.", "მეორე ლექსიდან."]
+
+
+def test_raised_marker_between_two_words_gives_the_space_back() -> None:
+    lines = [*raised(0, "მისი სულიც7მამამისს", "7"), line(0, 520, "7 ინგლისურად.", 9.0)]
+    kept, fns, _ = extract_footnotes(lines)
+    assert len(fns) == 1
+    assert kept[-1].text == f"მისი სულიც{footnote_ref(1)} მამამისს"
+
+
+def test_short_word_after_a_raised_marker_gets_its_space_back() -> None:
+    for text, expected in (("ამ ოჯახს7აწვა", "ამ ოჯახს{} აწვა"), ("რომ არიან.7ის კი", "რომ არიან.{} ის კი")):
+        lines = [*raised(0, text, "7"), line(0, 520, "7 იორკები.", 9.0)]
+        kept, _, _ = extract_footnotes(lines)
+        assert kept[-1].text == expected.format(footnote_ref(1))
+
+
+def test_case_ending_after_a_raised_marker_stays_glued() -> None:
+    lines = [*raised(0, "ეს Lazyboy4ის იყო", "4"), line(0, 520, "4 სავარძელი.", 9.0)]
+    kept, _, _ = extract_footnotes(lines)
+    assert kept[-1].text == f"ეს Lazyboy{footnote_ref(1)}ის იყო"
+
+
+def test_footnote_number_glued_to_its_text() -> None:
+    lines = [
+        *raised(0, "პროექტის რაზმში6 წასულიყო.", "6"),
+        line(0, 505, "6საიენტოლოგიის ცენტრი, სადაც", 10.0),
+        line(0, 520, "შავ სამუშაოს ავალებენ.", 10.0),
+    ]
+    _, fns, _ = extract_footnotes(lines)
+    assert [f.text for f in fns] == ["საიენტოლოგიის ცენტრი, სადაც შავ სამუშაოს ავალებენ."]
+
+
+def test_ordinary_number_with_spaces_is_not_a_marker() -> None:
+    lines = [*body(0, "დარჩა 3 დღე"), line(0, 520, "3 ეპიგრაფი.", 10.0)]
+    kept, fns, _ = extract_footnotes(lines)
+    assert fns == [] and kept[-1].text == "3 ეპიგრაფი."
+
+
+def test_raised_marker_is_not_found_inside_an_earlier_link() -> None:
+    # The first footnote's own link holds the number 1; so does the marker.
+    lines = [
+        *raised(0, "ერთი5 და ორი 1", "5", "1"),
+        line(0, 505, "5 პირველი.", 10.0),
+        line(0, 520, "1 მეორე.", 10.0),
+    ]
+    kept, fns, _ = extract_footnotes(lines)
+    assert [f.label for f in fns] == ["5", "1"]
+    assert kept[-1].text == f"ერთი{footnote_ref(1)} და ორი{footnote_ref(2)}"

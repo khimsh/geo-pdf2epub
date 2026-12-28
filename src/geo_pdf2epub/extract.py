@@ -8,6 +8,7 @@ import zlib
 from collections import Counter, defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
+from itertools import groupby
 from typing import Any
 
 import pymupdf
@@ -34,6 +35,7 @@ from .models import (
 )
 
 # PyMuPDF span flag bits
+_FLAG_RAISED = 1 << 0
 _FLAG_ITALIC = 1 << 1
 _FLAG_BOLD = 1 << 4
 # Font name parts that mean a style, for fonts whose flags don't say so.
@@ -654,7 +656,17 @@ def _merge(a: RawLine, b: RawLine) -> RawLine:
         font=main.font,
         bold=main.bold,
         italic=main.italic,
+        raised=a.raised + b.raised,
     )
+
+
+def raised_numbers(spans: list[dict[str, Any]]) -> tuple[str, ...]:
+    """Whole numbers printed raised: "³" set as a small, lifted 3."""
+    runs = groupby(
+        (s for s in spans if s["text"].strip()), lambda s: bool(s["flags"] & _FLAG_RAISED)
+    )
+    texts = ("".join(s["text"] for s in run).strip() for up, run in runs if up)
+    return tuple(t for t in texts if re.fullmatch(r"[0-9]{1,3}", t))
 
 
 def char_slant(char: dict[str, Any], span: dict[str, Any]) -> float:
@@ -778,6 +790,7 @@ def _make_line(line: dict[str, Any], page: int) -> RawLine | None:
         font=main["font"],
         bold=main_bold,
         italic=main_italic,
+        raised=raised_numbers(spans),
     )
 
 
