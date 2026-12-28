@@ -942,6 +942,26 @@ def loose_spots(
         }
 
 
+def small_figures(
+    pdf_bytes: bytes, lines: list[RawLine], taken: Mapping[int, Sequence[Box]]
+) -> dict[int, list[Box]]:
+    """Diagrams drawn as one shape, with their labels (loose.figures), by page."""
+    by_page: defaultdict[int, list[RawLine]] = defaultdict(list)
+    for line in lines:
+        by_page[line.page].append(line)
+    out: dict[int, list[Box]] = {}
+    with open_pdf(pdf_bytes) as doc:
+        for p, on in by_page.items():
+            curved = [
+                (tuple(d["rect"]), len(d["items"])) for d in doc[p].get_cdrawings()
+                if any(i[0] == "c" for i in d["items"])
+                and shapes.area(tuple(d["rect"])) < loose.BACKDROP * shapes.area(tuple(doc[p].rect))
+            ]
+            if curved and (found := loose.figures(on, curved, _drawn(doc[p])[0], taken.get(p, ()))):
+                out[p] = found
+    return out
+
+
 def crop_pictures(pdf_bytes: bytes, boxes: list[tuple[int, Box]]) -> list[PageImage]:
     """Parts of pages (page, box) as pictures; keys follow the order given."""
     with open_pdf(pdf_bytes) as doc:

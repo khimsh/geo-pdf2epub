@@ -193,3 +193,21 @@ def test_epub_renders_floated_picture_inside_its_paragraph() -> None:
         html = z.read("EPUB/chapter_001.xhtml").decode()
     assert ('<p><img class="float-left" src="images/image_0084.png" alt="" style="width: 19%"/>'
             "იახ, იყვნენ ადამიანები</p>") in html
+
+
+def test_lines_that_wrap_around_a_picture_are_full_lines() -> None:
+    rows = [line(0, 40 + STEP * k, "სრული სტრიქონი აქ") for k in range(20)]
+    rows += [line(0, 40 + STEP * k, "სურათის გვერდით", x1=200) for k in range(20, 24)]
+    rows += [line(0, 40 + STEP * 24, "ბოლო.", x1=90)]
+    top = rows[20].y0
+    moved, _ = images.close_gaps(rows, [picture(0, top, top + 5 * STEP, x0=210, x1=RIGHT)])
+    assert all(abs(ln.x1 - RIGHT) < 1 for ln in moved[20:24])
+    assert moved[24].x1 < RIGHT - 100  # still a short line
+
+
+def test_a_picture_reaching_below_the_text_beside_it_is_no_scene_break() -> None:
+    rows = [line(0, 40 + STEP * k, "სრული სტრიქონი აქ") for k in range(5)]
+    rows += [line(0, 40 + STEP * 9, "შემდეგი აბზაცი")]
+    pic = picture(0, rows[3].y0, rows[5].y0 - 2, x0=RIGHT + 5, x1=RIGHT + 80)
+    moved, _ = images.close_gaps(rows, [pic])
+    assert abs(moved[5].y0 - moved[4].y0 - STEP) < 0.1

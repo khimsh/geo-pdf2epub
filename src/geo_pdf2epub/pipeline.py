@@ -108,6 +108,9 @@ def convert(
                 own = [f.box for f in formulas if f.page == p]  # not a figure: a formula's strokes
                 drawings = [b for b in s.pictures if not _mostly(b, own)]
                 figures[p] = [*drawings, *(g.box for g in s.grids)] if p in kept else []
+            small = extract.small_figures(pdf_bytes, [ln for ln in lines if ln.page in kept], figures)
+            for p, found in small.items():
+                figures[p] += found
             formulas = []
             whole = extract.extract_lines(pdf_bytes, old=old, found=formulas, skip=figures)
             spots = _spots(pdf_bytes, whole, figures, kept, formulas)
@@ -118,7 +121,7 @@ def convert(
                 *(i for i in pictures if not any(shapes_.inside(i.box, b) > 0.5 for b in figures.get(i.page, []))),
                 *extract.crop_pictures(pdf_bytes, [(p, b) for p, bs in figures.items() for b in bs]),
             ]
-            pictures = [replace(i, needed=i.box in spots.get(i.page, ())) for i in pictures if i.data]
+            pictures = [replace(i, needed=i.box in (*spots.get(i.page, ()), *small.get(i.page, ()))) for i in pictures if i.data]
         lines = extract.extract_lines(
             pdf_bytes, old=old, found=formulas, wide=shapes is None, skip=figures
         )

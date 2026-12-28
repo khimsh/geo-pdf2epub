@@ -65,6 +65,7 @@ img.float-left { float: left; margin: 0.2em 0.8em 0.2em 0; }
 img.float-right { float: right; margin: 0.2em 0 0.2em 0.8em; }
 figure.image { margin: 1em 0; text-align: center; page-break-inside: avoid; break-inside: avoid; }
 p.formula { text-indent: 0; text-align: center; margin: 0.5em 0; }
+p.maths { text-align: left; }
 p.caption { text-indent: 0; text-align: center; font-size: 0.85em; margin: 0 0 1em; }
 aside.box { border: 1px solid #999; border-radius: 0.4em; padding: 0.5em 0.8em; margin: 1em 0; }
 aside.box p { text-indent: 0; margin: 0.3em 0; }
@@ -252,6 +253,17 @@ def build_epub(
     buffer = io.BytesIO()
     epub.write_epub(buffer, book)
     return compress(buffer.getvalue())
+
+
+# Signs of a formula; one with this many in a short paragraph is mostly formulas.
+_SIGN = re.compile("[=<>≤≥≠±∓∪∩⊂⊄∈⋅⇔⇒]|[\U000F0000-\U000FFFFD]")
+MATHS_SIGNS = 3
+
+
+def _is_maths(text: str) -> bool:
+    """Mostly formulas: spread to fill the line, their signs drift apart."""
+    text = plain(text)
+    return (signs := len(_SIGN.findall(text))) >= MATHS_SIGNS and signs * 5 >= len(text.split())
 
 
 def _with_formulas(html: str, formulas: Sequence[Formula]) -> str:
@@ -572,7 +584,7 @@ def _chapter_html(
                 parts.append(f"<table>{rows}</table>")
             case ParagraphKind.TEXT:
                 alone = FORMULA.search(paragraph.text) and not re.search(r"[^\W\d]", plain(paragraph.text))
-                opening = '<p class="formula">' if alone else "<p>"
+                opening = '<p class="formula">' if alone else '<p class="maths">' if _is_maths(paragraph.text) else "<p>"
                 parts.append(f"{opening}{inline(paragraph.text)}</p>")
     if in_quote:
         parts.append("</blockquote>")

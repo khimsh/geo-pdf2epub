@@ -7,8 +7,8 @@ from typing import Any
 
 import pymupdf
 
-from geo_pdf2epub import epub, extract, formulas
-from geo_pdf2epub.models import Box, Chapter, Formula, Paragraph, ParagraphKind, formula_char, read_out
+from geo_pdf2epub import epub, extract, formulas, loose
+from geo_pdf2epub.models import Box, Chapter, Formula, Paragraph, ParagraphKind, RawLine, formula_char, read_out
 
 
 def put(text: str, x: float, base: float, size: float = 10, words: bool = False) -> list[formulas.Glyph]:
@@ -154,3 +154,13 @@ def test_a_lying_brace_takes_its_row_and_label() -> None:
 def test_mathtype_signs_are_read() -> None:
     table = extract._table("ABCDEF+MT-Extra", {})
     assert table and [table[c] for c in "UImo"] == ["∪", "∩", "∓", "°"]
+
+
+def test_a_diagram_drawn_in_one_go_is_kept_with_its_labels() -> None:
+    def scrap(text: str, x: float, y: float) -> RawLine:
+        return RawLine(text=text, page=0, x0=x, x1=x + 7, y0=y, y1=y + 10, font="F", font_size=10)
+
+    circles = (100.0, 100.0, 160.0, 140.0)
+    lines = [scrap("A", 110, 115), scrap("A∪B", 125, 88), scrap("x", 300, 115)]
+    assert loose.figures(lines, [(circles, 12)], [circles], []) == [(100, 88, 160, 140)]
+    assert loose.figures([], [(circles, 12)], [circles], []) == []  # an ornament
