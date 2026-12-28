@@ -292,6 +292,10 @@ MESSAGES: dict[str, dict[Lang, Template]] = {
         "en": "{n} × hyphen left inside a word the book writes whole elsewhere: removed",
         "ka": "{n} × სიტყვაში ჩარჩენილი დეფისი (სხვაგან წიგნში სიტყვა ერთად წერია): მოშორდა",
     },
+    "typo.dash_split": {
+        "en": "{n} × dash typed for a hyphen inside a word: word joined",
+        "ka": "{n} × სიტყვის შიგნით დეფისის ნაცვლად აკრეფილი ტირე: სიტყვა შეერთდა",
+    },
     "typo.figure_dash": {
         "en": "{n} × figure dash '‒': made '–', which e-reader fonts have",
         "ka": "{n} × „‒“ (figure dash): შეიცვალა „–“-ით, რომელიც წამკითხველების შრიფტებს აქვს",

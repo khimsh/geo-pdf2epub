@@ -133,3 +133,20 @@ def test_a_hyphen_left_inside_a_word_goes_when_the_book_writes_it_whole() -> Non
     assert last("ალთა-ბალთა", "ალთაბალთა ალთაბალთა ალთაბალთა") == "ალთა-ბალთა"
     assert last("ალთა-ბალთას", "ალთაბალთას ალთაბალთას ალთაბალთას") == "ალთა-ბალთას"
     assert last("მთელი ძალ_ღონით", "ძალ-ღონით") == "მთელი ძალ-ღონით"
+
+
+def test_a_dash_typed_for_a_hyphen_joins_the_word_it_splits() -> None:
+    def last(text: str, *book: str) -> str:
+        return fix([Paragraph(t, 0) for t in (*book, text)], [])[0][-1].text
+
+    assert last("ჩემი მეგობ– რები ისევე", "მეგობრები") == "ჩემი მეგობრები ისევე"
+    assert last(f"{ITALIC_ON}მეგობ–{ITALIC_OFF} {ITALIC_ON}რები{ITALIC_OFF}", "მეგობრები") == (
+        f"{ITALIC_ON}მეგობ{ITALIC_OFF}{ITALIC_ON}რები{ITALIC_OFF}"
+    )
+    assert last("დაბრუნდი– მეთქი") == "დაბრუნდი-მეთქი"
+    # A real dash: nothing shows a split, or the first part is a word.
+    assert last("მარადმწვანეა– დაუმატა") == "მარადმწვანეა – დაუმატა"
+    assert last("და– ბრძანა", "დაბრძანა და წავიდა") == "და – ბრძანა"
+    # A book that keeps splitting words so is believed about an unseen one.
+    habit = ("მეგობრები სიტყვები ფრთხილად", "მეგობ– რები, სიტ– ყვები, ფრთხი– ლად")
+    assert last("ერთ ჭუჭრუტა– ნასაც", *habit) == "ერთ ჭუჭრუტანასაც"
