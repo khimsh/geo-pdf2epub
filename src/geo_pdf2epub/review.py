@@ -49,6 +49,7 @@ class _Spot:
 _REMOVED = {
     "clean.edge",
     "clean.page_numbers",
+    "clean.tab",
     "titlepage.replaced",
     "image.small",
     "image.repeated",
@@ -89,6 +90,7 @@ _BOOK_WIDE = {
     "legacy.fonts",
     "legacy.unknown",
     "clean.page_numbers",
+    "clean.tab",
 }
 
 

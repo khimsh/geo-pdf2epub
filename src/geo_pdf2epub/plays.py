@@ -8,7 +8,7 @@ line above a speech in verse. So nothing here relies on fonts alone:
 
 - A speaker is a short name starting a line, followed by ".", ":" or "(",
   that starts at least MIN_SPEECHES lines. A book is a play when such
-  lines are common.
+  lines are common. One letter ("ა.") numbers a list, it isn't a name.
 - A line starting with a speaker starts a speech; so does a speaker right
   after a closing parenthesis ("...დაეტყობა) ბლანში. რას..."), a typo in
   some books where two speeches run together.
@@ -121,8 +121,8 @@ def detect(lines: list[RawLine], ended: Callable[[int], bool]) -> Play | None:
             continue
         if c := _CAST.match(text):
             cast.add(_name(c.group(1)))
-        if m is None:
-            continue
+        if m is None or len(m.group(1)) < 2:
+            continue  # "ა." and "ბ." number the parts of an exercise
         s = seen.setdefault(_name(m.group(1)), _Seen())
         s.count += 1
         s.bold += line.text.lstrip().startswith(BOLD_ON)

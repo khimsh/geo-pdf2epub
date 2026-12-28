@@ -88,3 +88,20 @@ def test_keeps_scene_break_at_top_of_many_pages() -> None:
     kept, notes = remove_page_furniture(lines)
     assert texts(kept).count("* * *") == 4
     assert notes == []
+
+
+def test_drops_a_thumb_tab_but_not_other_text_in_the_margin() -> None:
+    def tab(page: int, text: str) -> RawLine:
+        return RawLine(page=page, text=text, x0=400, y0=35, x1=420, y1=65, font_size=30, font="f")
+
+    lines = [ln for p in range(6) for ln in [tab(p, "5" if p % 2 else WORDS[p]), *body(p)]]
+    kept, notes = remove_page_furniture(lines)
+    assert "5" not in texts(kept)
+    assert {WORDS[0], WORDS[2], WORDS[4]} <= set(texts(kept))
+    assert "side margin (3x)" in notes[0].decision
+
+
+def test_large_page_numbers_that_count_up_are_dropped() -> None:
+    lines = [ln for p in range(5) for ln in [*body(p), line(p, 560, str(p + 7), 16)]]
+    kept, _ = remove_page_furniture(lines)
+    assert not any(t.isdigit() for t in texts(kept))

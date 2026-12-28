@@ -18,6 +18,7 @@ from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 
 from .bookmarks import norm
+from .clean import Y_TOLERANCE, body_font_size
 from .messages import note
 from .models import Bookmark, Note, NoteKind, RawLine, plain
 
@@ -25,9 +26,12 @@ from .models import Bookmark, Note, NoteKind, RawLine, plain
 _ENTRY = re.compile(
     r"(?P<title>.*?)\s*(?:…|\.\s?\.\s?\.)[.…\s]*(?P<page>\d{1,4})\s*", re.DOTALL
 )
+# A title that nearly fills its line leaves room for a dot or two.
+_FEW_DOTS = re.compile(r"(?P<title>.*?)\s+\.[.\s]*(?P<page>\d{1,4})\s*", re.DOTALL)
 # The number before a title: "1.", "§12.", "32.", "IV.".
 _LABEL = re.compile(r"^\W*(?:\d{1,3}|[IVXLC]+)(?:[.)]\s*|\s+|$)")
 _LEAD = re.compile(r"(?:\d{1,3}|[IVXLC]+|თავი|ნაწილი)\.?")
+_ORDINAL = re.compile(r"(თავი|ნაწილი)\s*(\d{1,3})(?:-ლი)?\.?")
 _HEAD = ("სარჩევი", "შინაარსი")
 # A page with this many entries is a contents page.
 _MIN_ENTRIES = 3
@@ -38,6 +42,12 @@ _MIN_FOUND = 0.6
 # A title in the text may differ a little: a typo, another ending.
 _SAME = 0.85
 _MAX_LINES = 4  # a title wrapped over this many lines at most
+# A list may put the kind of piece first ("თეორია. დიალოგი"), in a word or two...
+_KIND_WORDS = 2
+# ...and the author last. The title alone, this long (letters), is then looked
+# for in type this much larger than the body's (points).
+_MIN_OPENING = 4
+_LARGER = 1.5
 # Entries starting this much further right are a level deeper.
 _INDENT = 8.0
 
@@ -67,6 +77,28 @@ def _join(parts: list[str]) -> str:
     return text
 
 
+def _columns(lines: list[RawLine]) -> list[tuple[float, list[RawLine]]]:
+    """A contents page's lines by column, each with how far right of the first
+    it is: entries side by side, each with its own page number, are in
+    different columns."""
+    spans: list[tuple[float, float, int]] = []  # left, right, entries
+    for x0, x1 in sorted(
+        (ln.x0, ln.x1) for ln in lines if _ENTRY.fullmatch(plain(ln.text).strip()) is not None
+    ):
+        if spans and x0 < spans[-1][1]:
+            spans[-1] = (spans[-1][0], max(spans[-1][1], x1), spans[-1][2] + 1)
+        else:
+            spans.append((x0, x1, 1))
+    if any(n < _MIN_ENTRIES for _, _, n in spans):
+        return [(0.0, lines)]
+    columns: list[list[RawLine]] = [[] for _ in spans]
+    for line in lines:
+        middle = (line.x0 + line.x1) / 2
+        nearest = min(range(len(spans)), key=lambda k: max(spans[k][0] - middle, middle - spans[k][1]))
+        columns[nearest].append(line)
+    return [(span[0] - spans[0][0], column) for span, column in zip(spans, columns)]
+
+
 def _rows(lines: list[RawLine]) -> list[list[RawLine]]:
     """A page's lines, those side by side together ("32." and its title)."""
     rows: list[list[RawLine]] = []
@@ -92,9 +124,14 @@ def _read(lines: list[RawLine]) -> tuple[list[_Entry], dict[int, tuple[float, fl
             continue
         top: float | None = None
         pending: list[RawLine] = []  # a title's lines before the one with dots
-        for row in _rows(found):
+        bottom = 0.0
+        rows = [(x, row) for x, column in _columns(found) for row in [[], *_rows(column)]]
+        for across, row in rows:
+            if not row:  # the next column
+                pending = []
+                continue
             text = " ".join(plain(ln.text).strip() for ln in row)
-            m = _ENTRY.fullmatch(text)
+            m = _ENTRY.fullmatch(text) or _FEW_DOTS.fullmatch(text)
             if m is None:
                 if norm(text) in _HEAD:
                     pending = []
@@ -108,8 +145,9 @@ def _read(lines: list[RawLine]) -> tuple[list[_Entry], dict[int, tuple[float, fl
                 pending = []
             title = _join([*(plain(ln.text).strip() for ln in pending), m["title"].strip()])
             first = (pending or row)[0]
-            top = first.y0 if top is None else top
-            pages[page] = (top, row[0].y1)
+            top = first.y0 if top is None else min(top, first.y0)
+            bottom = max(bottom, row[0].y1)
+            pages[page] = (top, bottom)
             label, title = _split_label(title)
             x0 = first.x0
             if label:
@@ -117,7 +155,7 @@ def _read(lines: list[RawLine]) -> tuple[list[_Entry], dict[int, tuple[float, fl
                 alone = not pending and _split_label(plain(first.text).strip())[1] == ""
                 x0 = beside[0].x0 if alone and beside else x0 + (len(label) + 0.5) * first.font_size / 2
             if norm(title):
-                entries.append(_Entry(title, label, int(m["page"]), x0, first.x0))
+                entries.append(_Entry(title, label, int(m["page"]), x0 - across, first.x0 - across))
             pending = []
     return entries, pages
 
@@ -127,20 +165,46 @@ def _key(text: str) -> str:
     return norm(_split_label(text)[1]).replace(" ", "")
 
 
+def _without_kind(title: str) -> str | None:
+    """A title without the word for its kind: "გრამატიკა. ზმნა" -> "ზმნა"."""
+    kind, dot, rest = title.partition(". ")
+    return rest if dot and _key(rest) and len(kind.split()) <= _KIND_WORDS else None
+
+
+def _opens(heading: str, entry: str) -> bool:
+    """Whether a heading (as a key) is the entry's title without what the list
+    adds after it, the author's name: "ნისლები" of "ნისლები გიორგი ლეონიძე"."""
+    return len(heading) >= _MIN_OPENING and entry.startswith(heading)
+
+
 def _page_shift(entries: list[_Entry], lines: list[RawLine], skip: Container[int]) -> int | None:
     """PDF page index minus printed page number, by most titles."""
     where: defaultdict[str, set[int]] = defaultdict(set)
+    headings: defaultdict[str, set[int]] = defaultdict(set)
+    large = _heading_size(lines)
     for line in lines:
         if line.page not in skip:
-            where[_key(plain(line.text).strip())].add(line.page)
-    votes = Counter(
-        shift for e in entries for shift in {page - e.page for page in where.get(_key(e.title), ())}
-    )
+            key = _key(plain(line.text).strip())
+            where[key].add(line.page)
+            if line.font_size >= large:
+                headings[key].add(line.page)
+
+    def pages(entry: _Entry) -> set[int]:
+        key, short = _key(entry.title), _without_kind(entry.title)
+        found = where.get(key, set()) | (where.get(_key(short), set()) if short else set())
+        return found.union(*(on for h, on in headings.items() if _opens(h, key)))
+
+    votes = Counter(shift for e in entries for shift in {page - e.page for page in pages(e)})
     if not votes:
         return None
     # Between equals, the smaller difference: a repeated title votes for many.
     shift, n = max(votes.items(), key=lambda v: (v[1], -abs(v[0])))
     return shift if n >= _MIN_VOTES else None
+
+
+def _heading_size(lines: list[RawLine]) -> float:
+    """Type this large is a heading's."""
+    return body_font_size(lines) + _LARGER
 
 
 def _levels(entries: list[_Entry]) -> list[int]:
@@ -196,10 +260,11 @@ def use(lines: list[RawLine]) -> tuple[Contents | None, list[Note]]:
 
     spans: dict[int, tuple[list[int], Bookmark]] = {}  # first line -> lines, title
     taken: set[int] = set()
+    large = _heading_size(lines)
     missing: list[Note] = []
     for entry, level in zip(entries, _levels(entries)):
         spots = [i for p in (0, 1, -1) for i in on_page[entry.page + shift + p] if i not in taken]
-        span = _find(entry, lines, spots)
+        span = _find(entry, lines, spots, large)
         if span is None:
             missing.append(
                 note(max(0, entry.page + shift), NoteKind.HEADING, "contents.not_found", entry.title)
@@ -210,6 +275,7 @@ def use(lines: list[RawLine]) -> tuple[Contents | None, list[Note]]:
         taken.update(numbered)
     if len(spans) < _MIN_FOUND * len(entries):
         return None, []
+    taken |= _banners(lines, [[lines[i] for i in span] for span, _ in spans.values()], taken)
 
     out = Contents([], {})
     for i, line in enumerate(lines):
@@ -229,6 +295,27 @@ def use(lines: list[RawLine]) -> tuple[Contents | None, list[Note]]:
     return out, [summary, *missing]
 
 
+def _banners(lines: list[RawLine], titles: list[list[RawLine]], taken: set[int]) -> set[int]:
+    """Lines that repeat a chapter's title at the same spot on its later pages:
+    a running header, on too few pages for clean.py to see."""
+    starts: defaultdict[str, list[RawLine]] = defaultdict(list)
+    for title in titles:
+        for line in title:
+            if len(_key(plain(line.text))) >= _MIN_OPENING:
+                starts[_key(plain(line.text))].append(line)
+    return {
+        i
+        for i, line in enumerate(lines)
+        if i not in taken
+        and any(
+            line.page > first.page
+            and abs(line.y0 - first.y0) <= Y_TOLERANCE
+            and line.font_size < first.font_size + 0.5
+            for first in starts.get(_key(plain(line.text)), ())
+        )
+    }
+
+
 def _in_list(line: RawLine, extent: tuple[float, float]) -> bool:
     return extent[0] <= (line.y0 + line.y1) / 2 <= extent[1]
 
@@ -237,8 +324,14 @@ def _title(entry: _Entry, lines: list[RawLine], span: list[int]) -> str:
     """The title as the text has it, its number and words on one line."""
     parts = [plain(lines[i].text).strip() for i in span]
     lead = ""  # "5" / "თავი", each on a line of its own above the title
-    while len(parts) > 1 and _LEAD.fullmatch(parts[0]):
-        lead += f"{parts.pop(0).rstrip('.')}. "
+    while len(parts) > 1:
+        if _LEAD.fullmatch(parts[0]):
+            lead += f"{parts.pop(0).rstrip('.')}. "
+        elif m := _ORDINAL.fullmatch(parts[0]):  # "თავი1-ლი", "თავი5" with a raised "მე-"
+            lead += f"{m[1]} {m[2]}. "
+            parts = [p for p in parts[1:] if p != "მე-"]
+        else:
+            break
     title = _join(parts)
     if len(parts) > 1 and _key(title) == _key(entry.title):
         # Put together from pieces: the list has it whole, with the
@@ -247,9 +340,45 @@ def _title(entry: _Entry, lines: list[RawLine], span: list[int]) -> str:
     return lead + title
 
 
-def _find(entry: _Entry, lines: list[RawLine], spots: list[int]) -> list[int] | None:
-    """The lines that make up the entry's title, the closest match first."""
-    target = _key(entry.title)
+def _find(
+    entry: _Entry, lines: list[RawLine], spots: list[int], large: float
+) -> list[int] | None:
+    """The lines that make up the entry's title, the closest match first;
+    failing that, a heading that is the title without the list's additions."""
+    short = _without_kind(entry.title)
+    return (
+        _match(_key(entry.title), lines, spots)
+        or (_match(_key(short), lines, spots) if short else None)
+        or _opening(_key(entry.title), lines, spots, large)
+        or (_opening(_key(short), lines, spots, large) if short else None)
+    )
+
+
+def _continues(above: RawLine, line: RawLine) -> bool:
+    """The next line of the same heading."""
+    return (
+        line.page == above.page
+        and abs(line.font_size - above.font_size) < 0.5
+        and 0 < line.y0 - above.y0 <= 2 * line.font_size
+    )
+
+
+def _opening(target: str, lines: list[RawLine], spots: list[int], large: float) -> list[int] | None:
+    """The heading the listed title opens with, the longest one."""
+    best: tuple[int, list[int]] | None = None
+    for start in spots:
+        if lines[start].font_size < large or (start and _continues(lines[start - 1], lines[start])):
+            continue
+        end = start + 1
+        while end < len(lines) and _continues(lines[end - 1], lines[end]):
+            end += 1
+        key = _key(_join([plain(ln.text).strip() for ln in lines[start:end]]))
+        if _opens(key, target) and (best is None or len(key) > best[0]):
+            best = (len(key), list(range(start, end)))
+    return best[1] if best else None
+
+
+def _match(target: str, lines: list[RawLine], spots: list[int]) -> list[int] | None:
     best: tuple[float, float, list[int]] | None = None
     for start in spots:
         parts: list[str] = []

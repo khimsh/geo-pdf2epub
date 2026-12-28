@@ -30,6 +30,8 @@ def _furniture_key(text: str) -> str:
 
 # Numbers this much larger than the body are chapter numbers, never page numbers.
 LARGER_NUMBER = 1.5
+# Unless they're page numbers by every other sign, up to this many body sizes.
+LARGEST_NUMBER = 2.0
 
 
 def _page_offset(lines: list[RawLine], edges: list[tuple[str, list[int]]]) -> int | None:
@@ -78,19 +80,57 @@ def body_font_size(lines: list[RawLine]) -> float:
     return sizes.most_common(1)[0][0]
 
 
-def _is_page_number(line: RawLine, body_size: float, offset: int | None) -> bool:
+def _number_height(lines: list[RawLine], idxs: list[int], offset: int | None) -> float | None:
+    """The height page numbers are printed at, if enough share one."""
+    ys = [lines[i].y0 for i in idxs if _counts_up(lines[i], offset)]
+    y = median(ys) if ys else 0.0
+    return y if sum(abs(v - y) <= Y_TOLERANCE for v in ys) >= MIN_REPEATS else None
+
+
+def _counts_up(line: RawLine, offset: int | None) -> bool:
+    text = plain(line.text).strip()
+    return offset is not None and text.isdigit() and int(text) - line.page == offset
+
+
+def _is_page_number(
+    line: RawLine, body_size: float, offset: int | None, height: float | None = None
+) -> bool:
     """A page number: a number in body size, or a bit larger when it counts up
     with the pages (`offset` = printed number - page index, shared by most).
 
     Clearly larger numbers are chapter headings ("1", "IV"), and so is a
-    slightly larger one that doesn't follow the page count.
+    slightly larger one that doesn't follow the page count. One that does,
+    at the `height` the others are printed at, is a page number even so.
     """
     text = plain(line.text).strip()
+    if (
+        height is not None
+        and abs(line.y0 - height) <= Y_TOLERANCE
+        and line.font_size < LARGEST_NUMBER * body_size
+        and _counts_up(line, offset)
+    ):
+        return True
     if _PAGE_NUMBER.fullmatch(text) is None or line.font_size >= body_size + LARGER_NUMBER:
         return False
     if line.font_size <= body_size + 0.5:
         return True
-    return offset is not None and text.isdigit() and int(text) - line.page == offset
+    return _counts_up(line, offset)
+
+
+def _side_tabs(lines: list[RawLine], body_size: float) -> list[list[int]]:
+    """Text printed in the side margin at one spot on page after page: a
+    thumb tab with the chapter's number or name."""
+    body = [ln for ln in lines if abs(ln.font_size - body_size) < 0.5]
+    if not body:
+        return []
+    left = sorted(ln.x0 for ln in body)[len(body) // 20]
+    right = sorted(ln.x1 for ln in body)[len(body) * 19 // 20]
+    spots: dict[tuple[str, int, int], list[int]] = defaultdict(list)
+    for i, line in enumerate(lines):
+        text = plain(line.text).strip()
+        if (line.x0 >= right or line.x1 <= left) and not is_scene_mark(text):
+            spots[(text, round(line.x0 / Y_TOLERANCE), round(line.y0 / Y_TOLERANCE))].append(i)
+    return [idxs for idxs in spots.values() if _runs_on(sorted({lines[i].page for i in idxs}))]
 
 
 def remove_page_furniture(lines: list[RawLine]) -> tuple[list[RawLine], list[Note]]:
@@ -98,7 +138,7 @@ def remove_page_furniture(lines: list[RawLine]) -> tuple[list[RawLine], list[Not
 
     A running header/footer is a line near the top or bottom edge whose text
     (ignoring digits) repeats at about the same height on MIN_REPEATS+ pages
-    close together (`_runs_on`).
+    close together (`_runs_on`). Tabs in the side margin go too (`_side_tabs`).
     Each removed header/footer text and the page numbers get one summary
     Note, so the report shows what was dropped.
     """
@@ -111,10 +151,12 @@ def remove_page_furniture(lines: list[RawLine]) -> tuple[list[RawLine], list[Not
     for i, line in enumerate(lines):
         pages[line.page].append(i)
     least = MIN_REPEATS_LONG if len(pages) > LONG_BOOK_PAGES else MIN_REPEATS
+    tabs = _side_tabs(lines, body_size)
+    tabbed = {i for idxs in tabs for i in idxs}
     # Per page: indices from the top edge inward, and from the bottom edge inward.
     edges: list[tuple[str, list[int]]] = []
     for idxs in pages.values():
-        idxs.sort(key=lambda i: lines[i].y0)
+        idxs[:] = sorted((i for i in idxs if i not in tabbed), key=lambda i: lines[i].y0)
         edges.append(("top", idxs[:EDGE_DEPTH]))
         edges.append(("bottom", idxs[::-1][:EDGE_DEPTH]))
 
@@ -134,18 +176,25 @@ def remove_page_furniture(lines: list[RawLine]) -> tuple[list[RawLine], list[Not
         y = median(lines[i].y0 for i in idxs)
         at_y = [i for i in idxs if abs(lines[i].y0 - y) <= Y_TOLERANCE]
         if _runs_on(sorted({lines[i].page for i in at_y}), least):
+            opening = min(at_y, key=lambda i: lines[i].page)
             for i in at_y:
+                if i == opening and lines[i].font_size >= body_size + LARGER_NUMBER:
+                    continue  # a chapter's title, repeated as a banner on its pages
                 furniture[i] = gkey
 
     # Walk inward from each edge, dropping furniture until real text starts.
     offset = _page_offset(lines, edges)
-    drop: set[int] = set()
+    heights = {
+        side: _number_height(lines, [i for s, idxs in edges if s == side for i in idxs], offset)
+        for side in ("top", "bottom")
+    }
+    drop: set[int] = set(tabbed)
     page_numbers: list[int] = []
-    for _, idxs in edges:
+    for side, idxs in edges:
         for i in idxs:
             if i in furniture:
                 drop.add(i)
-            elif _is_page_number(lines[i], body_size, offset):
+            elif _is_page_number(lines[i], body_size, offset, heights[side]):
                 drop.add(i)
                 page_numbers.append(i)
             else:
@@ -169,6 +218,13 @@ def remove_page_furniture(lines: list[RawLine]) -> tuple[list[RawLine], list[Not
                 side=side,
                 n=len(idxs),
                 y=y,
+            )
+        )
+    for idxs in tabs:
+        first = lines[idxs[0]]
+        notes.append(
+            note(
+                first.page, NoteKind.HEADER_FOOTER, "clean.tab", plain(first.text).strip(), n=len(idxs)
             )
         )
     if page_numbers:

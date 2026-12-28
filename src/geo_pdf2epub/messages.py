@@ -226,6 +226,10 @@ MESSAGES: dict[str, dict[Lang, Template]] = {
     },
     "metadata": {"en": _metadata("en"), "ka": _metadata("ka")},
     "clean.edge": {"en": _side("en"), "ka": _side("ka")},
+    "clean.tab": {
+        "en": "dropped a tab in the side margin ({n}x)",
+        "ka": "მოშორდა გვერდის კიდეზე დაბეჭდილი ჩანართი ({n}-ჯერ)",
+    },
     "clean.page_numbers": {
         "en": "dropped {n} page numbers",
         "ka": "მოშორდა {n} გვერდის ნომერი",

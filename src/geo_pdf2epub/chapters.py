@@ -193,6 +193,13 @@ def split_chapters(
         level = None
     marked = {norm(t): lv for t, lv in (bookmark_levels or {}).items()}
     told: set[str] = set()  # labels already reported
+    split_numbers = {  # "4" with "თავი" on a line of its own below it
+        id(a)
+        for a, b in zip(paragraphs, paragraphs[1:])
+        if a.kind == b.kind == ParagraphKind.HEADING
+        and _NUMERAL.fullmatch(plain(a.text))
+        and re.fullmatch(r"\W*(?:თავი|ნაწილი)\W*", plain(b.text))
+    }
 
     def listed_level(p: Paragraph) -> int | None:
         return (listed or {}).get((p.page, norm(p.text)))
@@ -201,7 +208,12 @@ def split_chapters(
         if p.kind != ParagraphKind.HEADING:
             return False
         by_size = level is not None and abs(p.font_size - level) < 0.3
-        by_text = is_chapter_text(p.text) or norm(p.text) in marked or listed_level(p) is not None
+        by_text = is_chapter_text(p.text) or norm(p.text) in marked
+        if listed is not None:  # a number alone, or a title seen again, isn't in the list
+            by_text = listed_level(p) is not None or (
+                is_chapter_text(p.text)
+                and (not _NUMERAL.fullmatch(plain(p.text)) or id(p) in split_numbers)
+            )
         if by_size and not by_text and (title := _lead(p.text)) in labels:
             if title not in told:
                 told.add(title)

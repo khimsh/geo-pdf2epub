@@ -11,6 +11,7 @@ from typing import Any
 import pymupdf
 
 from . import legacy
+from .images import MIN_SIZE
 from .models import (
     BOLD_OFF,
     BOLD_ON,
@@ -58,8 +59,13 @@ _NORMALIZE = str.maketrans(
 )
 
 
+# The dots between a title and its page number, in a font that doesn't say
+# they are dots: a run of glyphs without Unicode, maybe after a control code.
+_LEADER = re.compile("[\x00-\x08]?\ufffd{4,}")
+
+
 def normalize_text(text: str) -> str:
-    return text.translate(_NORMALIZE)
+    return _LEADER.sub(" ... ", text.translate(_NORMALIZE))
 
 
 class PdfError(Exception):
@@ -233,9 +239,12 @@ def _page_lines(
     tables: Mapping[str, dict[str, str]] | None = None,
 ) -> list[RawLine]:
     # "rawdict" has per-character boxes, needed to see slanted (fake italic) text.
-    data: dict[str, Any] = page.get_text("rawdict", sort=True)
+    data: dict[str, Any] = page.get_text("rawdict")
     result: list[RawLine] = []
-    for block in data["blocks"]:
+    drawn: list[int] = []  # when each line was drawn, for drop_hidden
+    # As they come, blocks are in drawing order; read them top to bottom.
+    order = sorted(enumerate(data["blocks"]), key=lambda b: (b[1]["bbox"][3], b[1]["bbox"][0]))
+    for number, block in order:
         if block.get("type") != 0:  # 0 = text, 1 = image
             continue
         for line in block["lines"]:
@@ -248,7 +257,8 @@ def _page_lines(
             raw = _make_line({"bbox": line["bbox"], "spans": spans}, index)
             if raw is not None:
                 result.append(raw)
-    return merge_split_lines(drop_overprints(result))
+                drawn.append(number)
+    return merge_split_lines(drop_overprints(drop_hidden(result, drawn)))
 
 
 # Word draws a word with text effects (a chapter title in a fancy style) as
@@ -431,6 +441,49 @@ def drop_overprints(lines: list[RawLine]) -> list[RawLine]:
     return out
 
 
+# Two lines sharing this much of the smaller one's box, and starting, ending or
+# centered this close together (points), can't both be readable...
+_COVERED = 0.6
+_SAME_PLACE = 3.0
+# ...if they're of one size, or both as large as a title. Pieces of a formula
+# overlap too, but not like this.
+_TITLE_SIZE = 16.0
+
+
+def drop_hidden(lines: list[RawLine], drawn: list[int]) -> list[RawLine]:
+    """Lines without those that another is printed over: a template's
+    "1. თემის დასახელება" left under the real title. The later drawn shows."""
+    hidden: set[int] = set()
+    for i, a in enumerate(lines):
+        for j in range(i + 1, min(i + 8, len(lines))):
+            b = lines[j]
+            if drawn[i] != drawn[j] and plain(a.text) != plain(b.text) and _same_place(a, b):
+                hidden.add(i if drawn[i] < drawn[j] else j)
+    return [ln for i, ln in enumerate(lines) if i not in hidden]
+
+
+def _same_place(a: RawLine, b: RawLine) -> bool:
+    if _shared(a, b) < _COVERED:
+        return False
+    if min(a.font_size, b.font_size) >= _TITLE_SIZE:
+        return True
+    ends = (a.x0 - b.x0, a.x1 - b.x1, (a.x0 + a.x1 - b.x0 - b.x1) / 2)
+    return (
+        abs(a.font_size - b.font_size) < 0.5
+        and abs(a.y0 - b.y0) < _SAME_PLACE
+        and min(map(abs, ends)) < _SAME_PLACE
+        and min(len(plain(a.text).strip()), len(plain(b.text).strip())) >= 3
+    )
+
+
+def _shared(a: RawLine, b: RawLine) -> float:
+    """The overlap of two lines, as a share of the smaller."""
+    width = min(a.x1, b.x1) - max(a.x0, b.x0)
+    height = min(a.y1, b.y1) - max(a.y0, b.y0)
+    smaller = min(a.width * a.height, b.width * b.height)
+    return width * height / smaller if width > 0 and height > 0 and smaller > 0 else 0.0
+
+
 def merge_split_lines(lines: list[RawLine]) -> list[RawLine]:
     """Rejoin consecutive pieces of one visual line (same baseline, side by side)."""
     out: list[RawLine] = []
@@ -594,6 +647,7 @@ def extract_images(pdf_bytes: bytes) -> list[PageImage]:
     with open_pdf(pdf_bytes) as doc:
         for index, page in enumerate(doc):
             infos = sorted(page.get_image_info(xrefs=True), key=lambda i: i["bbox"][1])
+            drawn = None  # the page, read once for all its inline pictures
             for info in infos:
                 box = pymupdf.Rect(info["bbox"]) & page.rect
                 if box.is_empty:
@@ -604,8 +658,13 @@ def extract_images(pdf_bytes: bytes) -> list[PageImage]:
                         data[xref] = _image_bytes(doc, xref)
                     encoded, key = data[xref], xref
                 else:  # an inline image has no xref: render its area
-                    pix = page.get_pixmap(clip=box, dpi=150)
-                    encoded, key = (pix.tobytes("png"), "png"), _INLINE_KEY + len(found)
+                    key = _INLINE_KEY + len(found)
+                    if min(box.width, box.height) < MIN_SIZE:
+                        encoded = b"", "png"  # too small to be used (images.py)
+                    else:
+                        drawn = drawn or page.get_displaylist()
+                        zoom = pymupdf.Matrix(150 / 72, 150 / 72)
+                        encoded = drawn.get_pixmap(matrix=zoom, clip=box, alpha=0).tobytes("png"), "png"
                 if encoded is None:
                     continue
                 found.append(

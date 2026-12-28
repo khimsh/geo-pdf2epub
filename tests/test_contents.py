@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from geo_pdf2epub.chapters import split_chapters
 from geo_pdf2epub.contents import use
 from geo_pdf2epub.models import Paragraph, ParagraphKind, RawLine
@@ -118,3 +120,36 @@ def test_very_many_very_short_chapters_are_none() -> None:
     assert titles([p for t in names for p in chapter(t)]) == ["წიგნი"]
     long = "გრძელი ტექსტი " * 30
     assert titles([p for t in names for p in chapter(t, long)]) == names
+
+
+def test_contents_in_two_columns() -> None:
+    names = ["შეკრება", "გამოკლება", "გამრავლება", "გაყოფა", "წილადები", "კუთხეები"]
+    lines = [row(0, 40, "სარჩევი", 180, 240)]
+    for k, name in enumerate(names):
+        x0 = 40 if k < 3 else 240
+        lines.append(row(0, 80 + 16 * (k % 3), f"{k + 1}. {name} ........ {k + 2}", x0, x0 + 170))
+    for k, name in enumerate(names):
+        lines += [row(k + 1, 40, name, size=20), *body(k + 1)]
+    chapters = [c.title for c in convert_lines(lines, title="წიგნი").chapters]
+    assert chapters == names
+
+
+def test_a_list_may_add_the_author_and_the_kind_of_piece() -> None:
+    entries = [("ნისლები გიორგი ლეონიძე", "ნისლები"), ("თეორია. ეპითეტი", "ეპითეტი"),
+               ("თოვლი ვახუშტი კოტეტიშვილი", "თოვლი")]
+    lines = [row(0, 40, "შინაარსი", 180, 240)]
+    for k, (entry, _) in enumerate(entries):
+        lines.append(row(0, 80 + 16 * k, f"{entry} ........ {k + 2}"))
+    for k, (_, title) in enumerate(entries):
+        lines += [row(k + 1, 40, title, size=20), *body(k + 1)]
+    chapters = [c.title for c in convert_lines(lines, title="წიგნი").chapters]
+    assert chapters == [title for _, title in entries]
+
+
+def test_a_title_repeated_as_a_banner_is_not_a_chapter() -> None:
+    banners = [row(p, 50, "ხმელეთი", x1=90, size=16) for p in (7, 8)]
+    lines = [replace(ln, font_size=16) if ln.y0 == 50 else ln for ln in BOOK]
+    lines += [banners[0], *body(7), banners[1], *body(8)]
+    made = convert_lines(lines, title="წიგნი").chapters
+    assert [c.title for c in made].count("ხმელეთი") == 1
+    assert all("ხმელეთი" not in p.text for c in made for p in c.paragraphs)

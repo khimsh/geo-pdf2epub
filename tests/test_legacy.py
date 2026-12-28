@@ -63,3 +63,11 @@ def test_an_unknown_layout_is_reported() -> None:
 
 def test_table_for_known_names() -> None:
     assert table_for("ABCDEF+AcadNusx") is _ACADNUSX and table_for("Sylfaen") is None
+
+
+def test_a_named_font_with_a_little_plain_text_is_still_read() -> None:
+    # No capitals inside words, so only the name and the letters tell.
+    text = "kargi da cudi gramatika adamiani da cxoveli ambebi zRapari leqsi sityva wigni bavSvi"
+    text = text.replace("R", "r").replace("S", "s")
+    assert recognise({"KolhetyNewMT-Bold": text}).tables == {"KolhetyNewMT-Bold": _ACADNUSX}
+    assert recognise({"Helvetica": text}).tables == {}

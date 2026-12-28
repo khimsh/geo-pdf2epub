@@ -144,8 +144,8 @@ def _recognised(font: str, text: str) -> dict[str, str] | None:
     if not ranked:
         return named
     best, i = max(ranked)
-    if not _odd(text):
-        return None  # ordinary Latin text
+    if not _odd(text):  # Latin text, unless both the name and the letters say otherwise
+        return named if best >= _LIKELY else None
     return _TABLES[i] if best >= _LIKELY else named if best > _UNLIKELY else None
 
 
