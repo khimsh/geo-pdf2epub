@@ -258,6 +258,7 @@ def build_epub(
 # Signs of a formula; one with this many in a short paragraph is mostly formulas.
 _SIGN = re.compile("[=<>≤≥≠±∓∪∩⊂⊄∈⋅⇔⇒]|[\U000F0000-\U000FFFFD]")
 MATHS_SIGNS = 3
+_NUMBERED = re.compile(r"(?:\d{1,3}\.)*\d{1,3}[.)]")
 
 
 def _is_maths(text: str) -> bool:
@@ -583,8 +584,11 @@ def _chapter_html(
                 )
                 parts.append(f"<table>{rows}</table>")
             case ParagraphKind.TEXT:
-                alone = FORMULA.search(paragraph.text) and not re.search(r"[^\W\d]", plain(paragraph.text))
-                opening = '<p class="formula">' if alone else '<p class="maths">' if _is_maths(paragraph.text) else "<p>"
+                bare = plain(paragraph.text).strip()
+                # A formula set out on its own line; not an exercise's: "4.47. 1)".
+                alone = FORMULA.search(bare) and not re.search(r"[^\W\d]", bare) and not _NUMBERED.match(bare)
+                maths = _is_maths(bare) or FORMULA.search(bare) and _NUMBERED.match(bare)
+                opening = '<p class="formula">' if alone else '<p class="maths">' if maths else "<p>"
                 parts.append(f"{opening}{inline(paragraph.text)}</p>")
     if in_quote:
         parts.append("</blockquote>")

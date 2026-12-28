@@ -25,6 +25,8 @@ from .shapes import union
 _TALL = re.compile("[\u239b-\u23b1√∑∏∫]")
 _BRACKET = re.compile(r"[\u239b-\u23b1√∑∏∫()\[\]{}|]")
 _PIECE = re.compile("[\u239b-\u23b1]")
+# The pieces a tall bracket starts and ends with.
+_FIRST, _LAST = "⎛⎞⎡⎤⎧⎫", "⎝⎠⎣⎦⎩⎭"
 _GEORGIAN = re.compile("[ა-ჿᲐ-Ჿ]")
 _PUNCTUATION = ".,;:"
 # A sign that can't be read, and a piece of a brace lying over or under a row.
@@ -96,39 +98,68 @@ def glyph(char: dict[str, Any], c: str, size: float, text: bool) -> Glyph:
     return Glyph(c, size, x0, x1, base, base - 0.76 * size, base + 0.24 * size, text, char)
 
 
-def _fraction(bar: Box, glyphs: Sequence[Glyph]) -> _Part | None:
+def _fraction(bar: Box, glyphs: Sequence[Glyph], roots: Sequence[Box] = ()) -> _Part | None:
     near = [g for g in glyphs if bar[0] - 1 <= g.middle <= bar[2] + 1]
     over = [g for g in near if -0.1 * g.size <= bar[1] - g.base <= 0.9 * g.size]
     under = [g for g in near if 0.5 * g.size <= g.base - bar[3] <= 1.5 * g.size]
-    rows = _sum_rows(bar, over, glyphs)
+    # A sign inside the lower row is a denominator's; one before it starts the
+    # next step of a long division.
+    first = min((g.x0 for g in under if g.c not in "+-−–"), default=0.0)
+    inside = any(g.c in "+-−–" and g.x0 > first for g in under)
+    rows = [] if inside else _sum_rows(bar, over, glyphs)
     if rows:
         parts = [*rows, *under]
         return _Part(_around(bar, parts), parts, list(parts), [])
     if not over or not under or any(_GEORGIAN.match(g.c) for g in over + under):
         return None
-    if any(max(g.x1 for g in side) - min(g.x0 for g in side) < _FILLED * (bar[2] - bar[0])
-           for side in (max(over, under, key=lambda s: max(g.x1 for g in s) - min(g.x0 for g in s)),)):
+    if max(_width(over, roots), _width(under, roots)) < _FILLED * (bar[2] - bar[0]):
         return None
     parts = [*over, *under]
     return _Part(_around(bar, parts), parts, list(parts), [(bar, over, under)])
 
 
+def _width(side: Sequence[Glyph], roots: Sequence[Box]) -> float:
+    """How wide one side of a fraction is, with the root signs it stands under."""
+    ends = [(g.x0, g.x1) for g in side]
+    ends += [
+        (r[0], r[2]) for r in roots
+        if any(r[0] <= g.middle <= r[2] and r[1] < g.base - 0.3 * g.size and g.base <= r[3] + 1 for g in side)
+    ]
+    return max(x1 for _, x1 in ends) - min(x0 for x0, _ in ends)
+
+
 def _sum_rows(bar: Box, over: list[Glyph], glyphs: Sequence[Glyph]) -> list[Glyph]:
-    """The numbers of a written-out sum over its line, with its sign."""
+    """The numbers of a written-out sum over its line, with its sign. The sign
+    is halfway between the rows, or well before them; one right beside a number
+    belongs to a formula, as does a number with a letter right beside it."""
     over = [g for g in over if g.c not in _SIGNS]
     if not over or not all(g.c.isdigit() for g in over):
         return []
     size, base = over[0].size, median(g.base for g in over)
     second = [
         g for g in glyphs
-        if g.c.isdigit() and 0.9 * size <= base - g.base <= 1.6 * size and bar[0] - 2 <= g.middle <= bar[2] + 2
+        if g.c.isdigit() and g.size >= 0.9 * size and 0.9 * size <= base - g.base <= 1.6 * size
+        and bar[0] - 2 <= g.middle <= bar[2] + 2
     ]
     if not second or abs(max(g.x1 for g in second) - max(g.x1 for g in over)) > 0.4 * size:
         return []
+    row = median(g.base for g in second)
+    if any(
+        g.c.isalpha() and abs(g.base - row) < 2 and min(abs(g.x0 - h.x1), abs(h.x0 - g.x1)) < 0.1 * size
+        for g in glyphs for h in second
+    ):
+        return []
     left = min(g.x0 for g in [*over, *second])
+    ends = (min(g.x0 for g in second) - 1.2 * size, max(g.x1 for g in second) + 1.2 * size)
+    alone = not any(
+        abs(g.base - row) < 2 and g.x1 > ends[0] and g.x0 < ends[1] and g not in second and g.c not in _SIGNS
+        for g in glyphs
+    )
     sign = [
         g for g in glyphs
-        if g.c in _SIGNS and left - 2 * size <= g.x0 <= left + 0.5 * size and base - 1.6 * size <= g.base <= base + 2
+        if g.c in _SIGNS and left - 2 * size <= g.x0 <= left + 0.5 * size
+        and (0.1 < (g.base - row) / (base - row) < 0.95
+             or alone and row - 2 <= g.base <= base + 2 and left - g.x1 > 0.5 * size)
     ]
     return [*over, *second, *sign[:1]] if sign else []
 
@@ -145,7 +176,7 @@ def _seeds(glyphs: list[Glyph], bars: Sequence[Box], roots: Sequence[Box]) -> li
         if any(abs(bar[1] - r[1]) < 1 and abs(bar[2] - r[2]) < 1 and bar[0] > r[0] + 1 for r in roots):
             continue  # a root sign's own line
         if bar[3] - bar[1] <= _BAR_HEIGHT and _BAR_MIN <= bar[2] - bar[0] <= _BAR_MAX:
-            if part := _fraction(bar, glyphs):
+            if part := _fraction(bar, glyphs, roots):
                 out.append(part)
     for root in roots:
         held = [
@@ -299,10 +330,16 @@ def _joined(parts: list[_Part]) -> list[_Part]:
     return out
 
 
+def _next_bracket(upper: Glyph, lower: Glyph) -> bool:
+    return upper.base < lower.base and (upper.c in _LAST or lower.c in _FIRST)
+
+
 def _one_bracket(a: _Part, b: _Part) -> bool:
-    """Whether two parts hold pieces of one tall bracket, one over the other."""
+    """Whether two parts hold pieces of one tall bracket, one over the other;
+    not the end of one and the start of the next row's."""
     return any(
         abs(g.x0 - h.x0) < 1 and max(g.top, h.top) - min(g.bottom, h.bottom) < 1
+        and not _next_bracket(g, h) and not _next_bracket(h, g)
         for g in a.glyphs if _PIECE.match(g.c) for h in b.glyphs if _PIECE.match(h.c)
     )
 
@@ -361,7 +398,20 @@ def type_size(part: _Part) -> float:
 
 
 def baseline(part: _Part, others: Sequence[Glyph]) -> float:
-    """The line of text the formula stands on; `others` are in no formula."""
+    """The line of text the formula stands on; `others` are in no formula.
+    A formula of several rows stands on the line of what is right beside it."""
+    base, size = _own_line(part, others), type_size(part)
+    beside = [
+        g.base for g in others
+        if 0 <= max(part.box[0] - g.x1, g.x0 - part.box[2]) <= 1.2 * size
+        and g.size > _SMALL * size and part.box[1] < g.base - 0.3 * g.size < part.box[3]
+    ]
+    if not beside or any(abs(b - base) <= _LEVEL for b in beside):
+        return base
+    return min(beside, key=lambda b: abs(b - base))
+
+
+def _own_line(part: _Part, others: Sequence[Glyph]) -> float:
     inner = set(map(id, part.inner))
     size = type_size(part)
     own = [

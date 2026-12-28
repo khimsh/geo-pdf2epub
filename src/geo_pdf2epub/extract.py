@@ -318,19 +318,26 @@ def _glyphs(
     return out
 
 
+# The hook before a root sign's long stroke, as a share of its height.
+_HOOK = 0.32
+
+
 def _roots(page: pymupdf.Page) -> list[Box]:
-    """Drawn root signs: a short slanted stroke running into a level line."""
+    """Drawn root signs: a steep stroke up, and a level line from its top. The
+    hook may be drawn apart, or in one go with a line of something else."""
     out: list[Box] = []
     for d in page.get_cdrawings():
-        lines = [i for i in d.get("items", []) if i[0] == "l"]
-        box: Box = tuple(d["rect"])
-        if len(lines) != len(d.get("items", [])) or not 2 <= len(lines) <= 8 or not 5 < box[3] - box[1] < 60:
-            continue
-        slanted = [i for i in lines if abs(i[1][0] - i[2][0]) > 0.3 and abs(i[1][1] - i[2][1]) > 3]
-        level = [i for i in lines if abs(i[1][1] - i[2][1]) < 0.3 and abs(i[1][0] - i[2][0]) > 3
-                 and abs(i[1][1] - box[1]) < 1.5]
-        if slanted and level and all(max(i[1][0], i[2][0]) < box[0] + 0.7 * (box[2] - box[0]) + 3 for i in slanted):
-            out.append(box)
+        items = d.get("items", [])
+        for up, over in zip(items, items[1:]):
+            if up[0] != "l" or over[0] != "l":
+                continue
+            (ax, ay), (bx, by), (cx, cy), (dx, dy) = up[1], up[2], over[1], over[2]
+            tall = ay - by
+            if (
+                5 < tall < 60 and 0.3 < bx - ax < 0.6 * tall
+                and abs(cx - bx) < 0.5 and abs(cy - by) < 0.5 and abs(dy - cy) < 0.3 and dx - cx > 3
+            ):
+                out.append((ax - _HOOK * min(tall, 12), by, dx, ay))
     return out
 
 
