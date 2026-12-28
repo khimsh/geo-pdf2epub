@@ -740,10 +740,16 @@ def split_slanted(
     return parts
 
 
+# The capitals of the old Georgian fonts (AcadMtavr beside AcadNusx) have no
+# bold flag, but are what bold is for: headings, and a dictionary's words.
+_OLD_CAPITALS = re.compile(r"(acad|lit|dumba)mtavr", re.IGNORECASE)
+
+
 def span_style(span: dict[str, Any]) -> tuple[bool, bool]:
     """(bold, italic) of a span, from its flags, its font name or its slant."""
     name = span["font"].lower()
     bold = bool(span["flags"] & _FLAG_BOLD) or any(n in name for n in _BOLD_NAMES)
+    bold = bold or _OLD_CAPITALS.search(name) is not None
     italic = (
         bool(span["flags"] & _FLAG_ITALIC)
         or any(n in name for n in _ITALIC_NAMES)

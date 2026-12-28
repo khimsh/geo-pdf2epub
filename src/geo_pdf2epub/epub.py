@@ -67,6 +67,8 @@ figure.image { margin: 1em 0; text-align: center; page-break-inside: avoid; brea
 p.formula { text-indent: 0; text-align: center; margin: 0.5em 0; }
 p.maths { text-align: left; margin: 0.5em 0; }
 p.exercise { text-indent: 0; margin: 1.2em 0 0.5em; }
+p.entry { text-indent: -1.2em; margin: 0.6em 0 0 1.2em; }
+p.term { text-indent: 0; margin: 1.2em 0 0.3em; page-break-after: avoid; break-after: avoid; }
 span.item { white-space: nowrap; }
 p.caption { text-indent: 0; text-align: center; font-size: 0.85em; margin: 0 0 1em; }
 aside.box { border: 1px solid #999; border-radius: 0.4em; padding: 0.5em 0.8em; margin: 1em 0; }
@@ -213,6 +215,7 @@ def build_epub(
     for fid in by_id:  # a note whose marker was lost still gets listed
         numbers.setdefault(fid, len(numbers) + 1)
     items: list[epub.EpubHtml] = []
+    dictionary = sum(map(_entries, chapters)) >= MIN_ENTRIES
     for part, file, first in files:
         item = epub.EpubHtml(title=part.title, file_name=file, lang=meta.language)
         item.content = _chapter_html(
@@ -223,6 +226,7 @@ def build_epub(
             scales=scales,
             above=above.get(file, []),
             floats={img.key: img for img in images or [] if img.side},
+            entries=dictionary and _entries(part) > 0,
         )
         item.content = _with_formulas(item.content, formulas)
         item.add_item(style)
@@ -495,6 +499,21 @@ def _styled(text: str, render: Callable[[str], str]) -> str:
     return "".join(out)
 
 
+# A word in bold and what it means: "**აგენტ-ი** (აგენტისა) – ..."; or the
+# word alone, its meaning in the paragraphs after it.
+_ENTRY = re.compile(rf"\W?{BOLD_ON}[^\W\d][^{BOLD_OFF}]{{0,80}}{BOLD_OFF}(?=.*\w)", re.DOTALL)
+_TERM = re.compile(rf"\W?{BOLD_ON}[^\W\d][^{BOLD_OFF}]{{0,80}}{BOLD_OFF}\W*(?:{BOLD_ON}[^{BOLD_OFF}]*{BOLD_OFF}\W*)*")
+MIN_TERMS = 5  # in a chapter
+MIN_ENTRIES = 100  # in a book
+
+
+def _entries(chapter: Chapter) -> int:
+    """How many entries a chapter has, if it's mostly entries."""
+    texts = [p.text for p in chapter.paragraphs if p.kind == ParagraphKind.TEXT]
+    found = sum(_ENTRY.match(t) is not None and not _TERM.fullmatch(t) for t in texts)
+    return found if found >= 0.6 * len(texts) else 0
+
+
 def _chapter_html(
     chapter: Chapter,
     file: str,
@@ -503,11 +522,14 @@ def _chapter_html(
     scales: dict[str, float] | None = None,
     above: list[Chapter] | None = None,
     floats: dict[int, PageImage] | None = None,
+    entries: bool = False,
 ) -> str:
     """XHTML body of one file. A `continued` part of a chapter gets no h1.
 
     `scales` gives each picture's width as a share of the text width.
+    `entries`: a dictionary's chapter, with a word to each paragraph.
     """
+    terms = sum(p.kind == ParagraphKind.TEXT and _TERM.fullmatch(p.text) is not None for p in chapter.paragraphs)
     def inline(text: str) -> str:
         """Escape text; footnote tokens become links, style markers <b>/<i>."""
         return _styled(text, links)
@@ -549,7 +571,7 @@ def _chapter_html(
         parts.append(f"<h1>{title(chapter)}</h1>")
     in_quote = False
     box = 0
-    for paragraph in chapter.paragraphs:
+    for paragraph, after in zip(chapter.paragraphs, [*chapter.paragraphs[1:], None]):
         if paragraph.box != box:
             if in_quote:
                 parts.append("</blockquote>")
@@ -574,7 +596,8 @@ def _chapter_html(
             case ParagraphKind.ATTRIBUTION:
                 parts.append(f'<p class="attribution">{inline(paragraph.text)}</p>')
             case ParagraphKind.SCENE_BREAK:
-                parts.append("<hr/>")
+                if not (terms >= MIN_TERMS and after is not None and _TERM.fullmatch(after.text)):
+                    parts.append("<hr/>")  # not the space before a new word
             case ParagraphKind.HEADING:
                 # Headings are bold by CSS; PDF bold on them would double up.
                 # Italics stay: a book's title inside a heading, say.
@@ -607,6 +630,10 @@ def _chapter_html(
                 named = ["formula"] if alone else ["maths"] if maths else []
                 if _EXERCISE.match(paragraph.text):
                     named.append("exercise")
+                if terms >= MIN_TERMS and _TERM.fullmatch(paragraph.text):
+                    named.append("term")
+                elif entries and _ENTRY.match(paragraph.text):
+                    named.append("entry")
                 opening = f'<p class="{" ".join(named)}">' if named else "<p>"
                 parts.append(f"{opening}{inline(text)}</p>")
     if in_quote:

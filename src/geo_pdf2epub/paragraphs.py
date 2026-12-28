@@ -572,6 +572,7 @@ def build_paragraphs(
 
     quote: list[RawLine] = []
     opened = True  # `prev` started its paragraph
+    first_x0 = 0.0  # where its first line starts
     hanging = False  # in the text of an exercise, set in from its number
     captions: list[Paragraph] = []  # waiting for the paragraph they stand beside to end
     for i, line in enumerate(lines):
@@ -695,10 +696,17 @@ def build_paragraphs(
         starts_new = not heading_continues and not carries_on and (
             prev is None
             or _EXERCISE.match(text) is not None
+            # A dictionary's next word, in bold where the last one started.
+            or (
+                text.startswith(BOLD_ON) and paras[-1].text.startswith(BOLD_ON)
+                and abs(line.x0 - first_x0) <= AT_MARGIN and _SENTENCE_END.search(ending) is not None
+            )
             or gap
             or spaced
             or layout.indented(line)
-            or (not uses_indent and _DIALOGUE.match(bare) is not None)
+            # Dialogue; but not on a line set in deeper than its paragraph's
+            # first, as under a dictionary's word.
+            or (not uses_indent and _DIALOGUE.match(bare) is not None and line.x0 - first_x0 <= INDENT_MIN)
             # Ragged text with indents: the indent marks paragraphs; line ends,
             # which only estimate word widths, would only add false breaks.
             or ((layout.justified or not uses_indent) and layout.paragraph_break(prev, line))
@@ -706,6 +714,8 @@ def build_paragraphs(
             or kind != paras[-1].kind
         )
         opened = starts_new
+        if starts_new:
+            first_x0 = line.x0
         if starts_new:
             paras += captions
             captions = []

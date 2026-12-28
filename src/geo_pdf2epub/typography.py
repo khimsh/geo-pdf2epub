@@ -19,10 +19,18 @@ from dataclasses import dataclass, field
 
 from .hyphens import PARTICLES, known_compounds
 from .messages import note
-from .models import FOOTNOTE_REF, STYLE_CHARS, Footnote, Note, NoteKind, Paragraph, ParagraphKind, plain
+from .models import BOLD_OFF, BOLD_ON, FOOTNOTE_REF, STYLE_CHARS, Footnote, Note, NoteKind, Paragraph, ParagraphKind, plain
 
 _M = f"[{STYLE_CHARS}]*"  # any style markers
 LETTER = "ა-ჰA-Za-zА-яЁё"
+
+# Bold that stops at a word's hyphen, or takes in the bracket after the word.
+_BOLD_EDGES: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(rf"(?<=[ა-ჰ]){BOLD_OFF}-{BOLD_ON}(?=[ა-ჰ])"), "-"),
+    (re.compile(rf"(?<=[ა-ჰ])-{BOLD_OFF}([ა-ჰ])(?![ა-ჰ])"), rf"-\1{BOLD_OFF}"),
+    (re.compile(rf"{BOLD_ON}\({BOLD_OFF}"), "("),
+    (re.compile(rf"(\s*\(){BOLD_OFF}"), rf"{BOLD_OFF}\1"),
+]
 
 # (rule, pattern, replacement). Order matters: dashes are made before
 # their spacing is fixed.
@@ -129,6 +137,8 @@ class _Fixer:
         return self.counts.setdefault(key, _Count())
 
     def fix(self, text: str, page: int) -> str:
+        for pattern, repl in _BOLD_EDGES:
+            text = pattern.sub(repl, text)
         text = self._compounds(text, page)
         for key, pattern, repl in _RULES:
             text = self._sub(key, pattern, repl, text, page)
