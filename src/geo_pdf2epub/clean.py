@@ -55,6 +55,8 @@ NEAR_PAGES = 2
 HEADER_DENSITY = 0.4
 # In books longer than this, three pages are too few to tell: five.
 LONG_BOOK_PAGES = 50
+# A tab is on every other page, less those its chapter fills with pictures.
+TAB_DENSITY = 0.3
 MIN_REPEATS_LONG = 5
 
 
@@ -125,12 +127,25 @@ def _side_tabs(lines: list[RawLine], body_size: float) -> list[list[int]]:
         return []
     left = sorted(ln.x0 for ln in body)[len(body) // 20]
     right = sorted(ln.x1 for ln in body)[len(body) * 19 // 20]
-    spots: dict[tuple[str, int, int], list[int]] = defaultdict(list)
+    spots: list[list[int]] = []
+    texts: dict[str, list[list[int]]] = defaultdict(list)
     for i, line in enumerate(lines):
         text = plain(line.text).strip()
         if (line.x0 >= right or line.x1 <= left) and not is_scene_mark(text):
-            spots[(text, round(line.x0 / Y_TOLERANCE), round(line.y0 / Y_TOLERANCE))].append(i)
-    return [idxs for idxs in spots.values() if _runs_on(sorted({lines[i].page for i in idxs}))]
+            for spot in texts[text]:
+                first = lines[spot[0]]
+                if abs(line.x0 - first.x0) <= Y_TOLERANCE and abs(line.y0 - first.y0) <= Y_TOLERANCE:
+                    spot.append(i)
+                    break
+            else:
+                texts[text].append([i])
+                spots.append(texts[text][-1])
+
+    def repeats(idxs: list[int]) -> bool:
+        pages = {lines[i].page for i in idxs}
+        return len(pages) >= MIN_REPEATS and len(pages) >= TAB_DENSITY * (max(pages) - min(pages) + 1)
+
+    return [idxs for idxs in spots if repeats(idxs)]
 
 
 def remove_page_furniture(lines: list[RawLine]) -> tuple[list[RawLine], list[Note]]:

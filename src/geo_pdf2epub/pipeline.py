@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from . import bookmarks as bookmarks_
@@ -14,8 +15,10 @@ from . import (
     epub,
     extract,
     footnotes,
+    legacy,
     metadata,
     paragraphs,
+    regions,
     spacing,
     titlepage,
     typography as typography_,
@@ -27,11 +30,14 @@ from .messages import note
 from .models import (
     IMAGE_REF,
     Bookmark,
+    Box,
     Chapter,
     Crop,
+    Footnote,
     Note,
     NoteKind,
     PageImage,
+    PageShapes,
     ParagraphKind,
     RawLine,
     plain,
@@ -79,7 +85,10 @@ def convert(
         # A cover's text (title, author, publisher) is in the picture; a
         # first page that starts the book keeps its text and is still shown.
         lines = [line for line in lines if line.page != cover_page]
-    pictures = extract.extract_images(pdf_bytes) if images else []
+    shapes = _shapes(pdf_bytes, lines, old) if images else None
+    if shapes is not None and cover_page is not None:
+        shapes.pop(cover_page, None)
+    pictures = extract.extract_images(pdf_bytes) if images and shapes is None else []
     result = convert_lines(
         lines,
         title=title,
@@ -92,6 +101,8 @@ def convert(
         typography=typography,
         # The cover page is already the cover.
         images=[img for img in pictures if img.page != cover_page],
+        shapes=shapes,
+        crop=lambda boxes: extract.crop_pictures(pdf_bytes, boxes),
         cover_jpeg=(
             extract.render_page_jpeg(pdf_bytes, cover_page)
             if cover_page is not None
@@ -106,6 +117,22 @@ def convert(
     for font, n in fixed.items():
         result.notes.insert(0, note(0, NoteKind.OTHER, "text.font_table", font, n=n))
     return result
+
+
+# Pages looked at to tell whether a book is laid out in regions.
+SAMPLE_PAGES = 40
+
+
+def _shapes(
+    pdf_bytes: bytes, lines: list[RawLine], old: legacy.OldFonts
+) -> dict[int, PageShapes] | None:
+    """What every page draws, for a book whose pages are laid out in columns
+    and boxes (regions.py); None for a book of plain text."""
+    pages = sorted({ln.page for ln in lines})
+    sample = pages[:: max(1, len(pages) // SAMPLE_PAGES)]
+    if not regions.laid_out(lines, extract.page_shapes(pdf_bytes, lines, sample, old)):
+        return None
+    return extract.page_shapes(pdf_bytes, lines, old=old)
 
 
 # Fewer characters per page than this on average: there's no text to convert.
@@ -155,6 +182,14 @@ def _unmapped(lines: list[RawLine]) -> list[Note]:
 COVER_MAX_CHARS = 400
 
 
+def _text_width(lines: list[RawLine]) -> float:
+    """From where most lines start to where the longest end."""
+    if not lines:
+        return 0.0
+    x0s, x1s = sorted(ln.x0 for ln in lines), sorted(ln.x1 for ln in lines)
+    return x1s[int(0.95 * (len(x1s) - 1))] - x0s[int(0.05 * (len(x0s) - 1))]
+
+
 def _is_cover(lines: list[RawLine], page: int) -> bool:
     return _text_chars([ln for ln in lines if ln.page == page]) <= COVER_MAX_CHARS
 
@@ -172,11 +207,15 @@ def convert_lines(
     bookmarks: list[Bookmark] | None = None,
     title_page: bool = True,
     typography: bool = True,
+    shapes: dict[int, PageShapes] | None = None,
+    crop: Callable[[list[tuple[int, Box]]], list[PageImage]] | None = None,
 ) -> Result:
     """Everything after extraction. Usable with lines loaded from JSON.
 
     `title_page` makes a title page from the metadata and drops the PDF's;
     `typography` fixes typing leftovers in punctuation (typography.py).
+    With `shapes` the pages are read by regions (regions.py), and `crop` cuts
+    pictures out of them.
     """
     given = replace(meta) if meta else Metadata()  # the caller's stays as it was
     # File names like "წიგნი .pdf" leave stray spaces (EPUBCheck NCX-004).
@@ -192,8 +231,10 @@ def convert_lines(
     info, n = metadata.resolve(lines, given, filename, pdf_author)
     notes += n
     title = info.title or "Untitled"
-    lines, fns, n = footnotes.extract_footnotes(lines)
-    notes += n
+    fns: list[Footnote] = []
+    if shapes is None:  # an exercise's number in a badge looks like a footnote's
+        lines, fns, n = footnotes.extract_footnotes(lines)
+        notes += n
     pictures, n = images_.select(images or [], lines)
     notes += n
     lines, spots = images_.close_gaps(lines, pictures)
@@ -213,9 +254,18 @@ def convert_lines(
         chapter_lines = {**letters, **chapter_lines}
         if printed is not None:
             listed = {(m.page, bookmarks_.norm(m.title)): m.level for m in chapter_lines.values()}
-    paras, n = paragraphs.build_paragraphs(lines, chapter_lines, whole_titles=listed is not None)
-    notes += n
-    if spots:
+    if shapes is not None:
+        built = regions.build(lines, shapes, chapter_lines)
+        paras, notes = built.paragraphs, notes + built.notes
+        paras, pictures = regions.with_pictures(
+            paras, crop(built.pictures) if crop else [], _text_width(lines)
+        )
+    else:
+        paras, n = paragraphs.build_paragraphs(
+            lines, chapter_lines, whole_titles=listed is not None
+        )
+        notes += n
+    if spots and shapes is None:
         layout = paragraphs.Layout.of([ln for ln in lines if ln.text.strip()])
         paras, pictures, n = images_.place(paras, spots, layout.right - layout.left)
         notes += n

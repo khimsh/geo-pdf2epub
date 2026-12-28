@@ -226,6 +226,12 @@ MESSAGES: dict[str, dict[Lang, Template]] = {
     },
     "metadata": {"en": _metadata("en"), "ka": _metadata("ka")},
     "clean.edge": {"en": _side("en"), "ka": _side("ka")},
+    "regions": {
+        "en": "pages laid out in columns and boxes: read piece by piece "
+        "({pictures} pictures, {tables} tables, {frames} boxes)",
+        "ka": "გვერდები სვეტებად და ჩარჩოებად არის აწყობილი: ტექსტი ნაწილ-ნაწილ წავიკითხე "
+        "({pictures} სურათი, {tables} ცხრილი, {frames} ჩარჩო)",
+    },
     "clean.tab": {
         "en": "dropped a tab in the side margin ({n}x)",
         "ka": "მოშორდა გვერდის კიდეზე დაბეჭდილი ჩანართი ({n}-ჯერ)",

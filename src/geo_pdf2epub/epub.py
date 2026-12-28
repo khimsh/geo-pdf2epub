@@ -62,6 +62,11 @@ p.stage { text-indent: 0; font-style: italic; margin: 0.6em 0 0.6em 1.5em; }
 img.float-left { float: left; margin: 0.2em 0.8em 0.2em 0; }
 img.float-right { float: right; margin: 0.2em 0 0.2em 0.8em; }
 figure.image { margin: 1em 0; text-align: center; page-break-inside: avoid; break-inside: avoid; }
+p.caption { text-indent: 0; text-align: center; font-size: 0.85em; margin: 0 0 1em; }
+aside.box { border: 1px solid #999; border-radius: 0.4em; padding: 0.5em 0.8em; margin: 1em 0; }
+aside.box p { text-indent: 0; margin: 0.3em 0; }
+table { border-collapse: collapse; margin: 1em auto; font-size: 0.85em; }
+td { border: 1px solid #999; padding: 0.2em 0.5em; text-align: center; }
 figure.image img { max-width: 100%; max-height: 95vh; height: auto; object-fit: contain; }
 """
 
@@ -486,7 +491,17 @@ def _chapter_html(
     if not (starts_with_heading or continued):
         parts.append(f"<h1>{title(chapter)}</h1>")
     in_quote = False
+    box = 0
     for paragraph in chapter.paragraphs:
+        if paragraph.box != box:
+            if in_quote:
+                parts.append("</blockquote>")
+                in_quote = False
+            if box:
+                parts.append("</aside>")
+            if paragraph.box:
+                parts.append('<aside class="box">')
+            box = paragraph.box
         if paragraph.kind.quoted != in_quote:
             in_quote = paragraph.kind.quoted
             parts.append('<blockquote class="epigraph">' if in_quote else "</blockquote>")
@@ -518,8 +533,18 @@ def _chapter_html(
                 parts.append(f'<p class="speech">{lines}</p>')
             case ParagraphKind.STAGE:
                 parts.append(f'<p class="stage">{inline(paragraph.text)}</p>')
+            case ParagraphKind.CAPTION:
+                parts.append(f'<p class="caption">{inline(paragraph.text)}</p>')
+            case ParagraphKind.TABLE:
+                rows = "".join(
+                    "<tr>" + "".join(f"<td>{inline(c)}</td>" for c in row.split("\t")) + "</tr>"
+                    for row in paragraph.text.split("\n")
+                )
+                parts.append(f"<table>{rows}</table>")
             case ParagraphKind.TEXT:
                 parts.append(f"<p>{inline(paragraph.text)}</p>")
     if in_quote:
         parts.append("</blockquote>")
+    if box:
+        parts.append("</aside>")
     return "\n".join(parts)

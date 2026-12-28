@@ -58,7 +58,7 @@ _SHOW = str.maketrans(
 def readable(text: str) -> str:
     """Paragraph text with **bold**, _italic_, {spaced} and [^n] footnote markers."""
     text = IMAGE_REF.sub(r"[image \1] ", FOOTNOTE_REF.sub(r"[^\1]", text))
-    return text.translate(_SHOW).replace("\n", " / ")
+    return text.translate(_SHOW).replace("\n", " / ").replace("\t", " | ")
 
 
 def text_dump(result: Result) -> list[str]:
@@ -68,7 +68,7 @@ def text_dump(result: Result) -> list[str]:
         out.append(f"# {chapter.title}")
         for p in chapter.paragraphs:
             kind = "" if p.kind == ParagraphKind.TEXT else f"[{p.kind.value}] "
-            out.append(f"{kind}{readable(p.text)}")
+            out.append(f"{'│ ' if p.box else ''}{kind}{readable(p.text)}")
         for fn in chapter.footnotes:
             out.append(f"[^{fn.id}] ({fn.label}) {readable(fn.text)}")
     return out

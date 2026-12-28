@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import replace
 from typing import Any
 
 import pymupdf
 
-from . import legacy
+from . import legacy, shapes
+from .clean import LARGER_NUMBER, body_font_size
 from .images import MIN_SIZE
 from .models import (
     BOLD_OFF,
@@ -19,9 +20,11 @@ from .models import (
     ITALIC_ON,
     PICTURE_FONT,
     Bookmark,
+    Box,
     Crop,
     Look,
     PageImage,
+    PageShapes,
     RawLine,
     plain,
 )
@@ -527,6 +530,13 @@ def char_slant(char: dict[str, Any], span: dict[str, Any]) -> float:
     return float((char["origin"][0] - char["bbox"][0]) / depth)
 
 
+def _covered(space: dict[str, Any], after: dict[str, Any]) -> bool:
+    """A space the next letter is printed on: a left-over break point inside
+    a word ("კილო მეტრებამდე"), not a space anyone sees."""
+    x0, _, x1, _ = space["bbox"]
+    return not after["c"].isspace() and bool(x1 - x0 > 0.5) and bool(after["bbox"][0] <= x0 + 0.2 * (x1 - x0))
+
+
 def split_slanted(
     span: dict[str, Any],
     upright: bool = True,
@@ -540,7 +550,10 @@ def split_slanted(
     pre-Unicode Georgian font (legacy.py).
     """
     parts: list[dict[str, Any]] = []
-    for char in span["chars"]:
+    chars = span["chars"]
+    for char, after in zip(chars, [*chars[1:], None]):
+        if after is not None and upright and char["c"] == " " and _covered(char, after):
+            continue
         c: str = table.get(char["c"], char["c"]) if table else char["c"]
         if fixes:
             c = fixes.get(_origin(*char["origin"]), c)
@@ -633,6 +646,135 @@ def _make_line(line: dict[str, Any], page: int) -> RawLine | None:
     )
 
 
+def page_shapes(
+    pdf_bytes: bytes, lines: list[RawLine], pages: Collection[int] | None = None,
+    old: legacy.OldFonts | None = None,
+) -> dict[int, PageShapes]:
+    """What each page draws besides its text (shapes.py), for all pages or some."""
+    tables = (old or old_fonts(pdf_bytes)).tables
+    by_page: dict[int, list[RawLine]] = defaultdict(list)
+    for line in lines:
+        by_page[line.page].append(line)
+    title = body_font_size(lines) + LARGER_NUMBER if lines else 0.0
+    out: dict[int, PageShapes] = {}
+    with open_pdf(pdf_bytes) as doc:
+        for index in pages if pages is not None else range(doc.page_count):
+            out[index] = _shapes(doc[index], by_page[index], title, tables)
+    if pages is not None:
+        return out
+    small = {p: [ln for ln in found if ln.font_size < title] for p, found in by_page.items()}
+    return {
+        p: replace(s, pictures=tuple(shapes.with_labels(b, small.get(p, [])) for b in s.pictures))
+        for p, s in shapes.without_decoration(out).items()
+    }
+
+
+def _shapes(
+    page: pymupdf.Page, lines: list[RawLine], title: float, tables: Mapping[str, dict[str, str]]
+) -> PageShapes:
+    whole = tuple(page.rect)
+    drawn, rules = _drawn(page)
+    raw: dict[str, Any] = {}  # the page's characters, read when a table needs them
+
+    def text_in(cell: Box) -> str | None:
+        if not raw:
+            raw.update(page.get_text("rawdict", flags=pymupdf.TEXTFLAGS_RAWDICT & ~pymupdf.TEXT_PRESERVE_IMAGES))
+        return _cell_text(raw, cell, tables)
+
+    grids = shapes.grids(rules, text_in, whole)
+    placed = [
+        box for i in page.get_image_info()
+        if shapes.area(box := shapes.overlap(tuple(i["bbox"]), whole)) > 0
+    ]
+    frames = [f for f in shapes.frames(drawn, lines, whole, title) if not any(shapes.inside(f, g.box) > 0.8 for g in grids)]
+    pictures = shapes.pictures(placed, drawn, lines, whole, [g.box for g in grids], frames, title)
+    pictures = [p for p in pictures if not any(shapes.inside(p, g.box) > 0.8 for g in grids)]
+    grids = [g for g in grids if not any(shapes.inside(g.box, p) > 0.8 for p in pictures)]
+    return PageShapes(page.rect.width, page.rect.height, tuple(pictures), tuple(frames), tuple(grids))
+
+
+def _drawn(page: pymupdf.Page) -> tuple[list[Box], list[Box]]:
+    """The page's drawings as boxes, cut to what their clipping lets show; and
+    the lines and rectangles they're made of."""
+    whole: Box = tuple(page.rect)
+    clips: list[tuple[int, Box]] = []  # the open clips, by level
+    drawn: list[Box] = []
+    rules: list[Box] = []
+    for d in page.get_cdrawings(extended=True):
+        level = d.get("level", 0)
+        while clips and clips[-1][0] >= level:
+            clips.pop()
+        view = clips[-1][1] if clips else whole
+        if d["type"] == "clip":
+            clips.append((level, shapes.overlap(tuple(d["scissor"]), view)))
+            continue
+        if d["type"] == "group":
+            continue
+        box = shapes.overlap(tuple(d["rect"]), view)
+        if box[2] < box[0] or box[3] < box[1]:
+            continue
+        drawn.append(box)
+        for item in d["items"]:
+            if item[0] == "l":
+                (ax, ay), (bx, by) = item[1], item[2]
+                if min(abs(ax - bx), abs(ay - by)) > 0.5:
+                    continue  # slanted: part of a picture
+                piece: Box = (min(ax, bx), min(ay, by), max(ax, bx), max(ay, by))
+            elif item[0] == "re":
+                piece = tuple(item[1])
+            else:
+                continue
+            piece = shapes.overlap(piece, view)
+            if piece[2] >= piece[0] and piece[3] >= piece[1]:
+                rules.append(piece)
+    return drawn, rules
+
+
+def _cell_text(raw: dict[str, Any], cell: Box, tables: Mapping[str, dict[str, str]]) -> str:
+    """The text whose characters lie in a table's cell, its lines joined."""
+    parts: list[str] = []
+    for block in raw["blocks"]:
+        if block.get("type") != 0 or shapes.inside(cell, tuple(block["bbox"])) == 0:
+            continue
+        for line in block["lines"]:
+            spans = []
+            for span in line["spans"]:
+                chars = [
+                    c for c in span["chars"]
+                    if cell[0] <= (c["bbox"][0] + c["bbox"][2]) / 2 <= cell[2]
+                    and cell[1] <= (c["bbox"][1] + c["bbox"][3]) / 2 <= cell[3]
+                ]
+                if chars:
+                    table = tables.get(_font_name(span["font"]))
+                    spans += split_slanted({**span, "chars": chars}, False, None, table)
+            made = _make_line({"bbox": line["bbox"], "spans": spans}, 0) if spans else None
+            if made is not None:
+                parts.append(made.text.strip())
+    return " ".join(parts)
+
+
+def crop_picture(page: pymupdf.Page, box: Box, key: int) -> PageImage:
+    """Part of a page as a picture, as printed: with its labels and lines."""
+    edge = 1.5
+    clip = pymupdf.Rect(box[0] - edge, box[1] - edge, box[2] + edge, box[3] + edge) & page.rect
+    zoom = PICTURE_DPI / 72
+    pix = page.get_displaylist().get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), clip=clip, alpha=0)
+    if pix.is_unicolor:
+        return PageImage(page.number, *box, key=key, data=b"")  # hidden, or nothing
+    # A photograph is much smaller as JPEG; line art is, and looks better, as PNG.
+    png, jpeg = pix.tobytes("png"), pix.tobytes("jpeg", jpg_quality=85)
+    data, ext = (png, "png") if len(png) <= 1.5 * len(jpeg) else (jpeg, "jpg")
+    return PageImage(page.number, *box, key=key, data=data, ext=ext)
+
+
+def crop_pictures(pdf_bytes: bytes, boxes: list[tuple[int, Box]]) -> list[PageImage]:
+    """Parts of pages (page, box) as pictures; keys follow the order given."""
+    with open_pdf(pdf_bytes) as doc:
+        return [crop_picture(doc[p], box, _INLINE_KEY + n) for n, (p, box) in enumerate(boxes)]
+
+
+# Sharp on an e-reader at the size it has on paper, and somewhat larger.
+PICTURE_DPI = 200
 # Keys for inline images, past any real xref.
 _INLINE_KEY = 1_000_000
 

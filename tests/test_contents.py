@@ -153,3 +153,13 @@ def test_a_title_repeated_as_a_banner_is_not_a_chapter() -> None:
     made = convert_lines(lines, title="წიგნი").chapters
     assert [c.title for c in made].count("ხმელეთი") == 1
     assert all("ხმელეთი" not in p.text for c in made for p in c.paragraphs)
+
+
+def test_a_chapter_worded_differently_from_the_list_is_found_by_its_number() -> None:
+    lines = [
+        *contents(2, (36, "4. მოძრაობა და სიჩქარე", 2), (47, "ქარი ღამით", 3), (47, "გემის დაბრუნება", 4), (36, "ხმელეთი", 5)),
+        row(3, 20, "4", 80, 110, 60), row(3, 90, "თავი", 80, 130, 24), row(3, 130, "მოძრაობა და ძალები", 80, 300, 30),
+        *body(3, 200), *BOOK[len(contents(2)) + 4 + 1 + 12:],
+    ]
+    titles = [c.title for c in convert_lines(lines, title="წიგნი").chapters]
+    assert "4. თავი. მოძრაობა და ძალები" in titles

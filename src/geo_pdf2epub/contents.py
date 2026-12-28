@@ -262,17 +262,31 @@ def use(lines: list[RawLine]) -> tuple[Contents | None, list[Note]]:
     taken: set[int] = set()
     large = _heading_size(lines)
     missing: list[Note] = []
+    unlisted: defaultdict[str, list[int]] = defaultdict(list)  # numbers the list doesn't have
     for entry, level in zip(entries, _levels(entries)):
         spots = [i for p in (0, 1, -1) for i in on_page[entry.page + shift + p] if i not in taken]
-        span = _find(entry, lines, spots, large)
+        span = _find(entry, lines, spots, large) or _by_number(
+            entry, lines, [i for i in on_page[entry.page + shift] if i not in taken], large
+        )
         if span is None:
             missing.append(
                 note(max(0, entry.page + shift), NoteKind.HEADING, "contents.not_found", entry.title)
             )
             continue
         numbered = _numbered(entry, lines, span)
+        first = plain(lines[numbered[0]].text).strip()
+        if len(numbered) > 1 and not entry.label and first.isdigit() and not re.search(r"\d", entry.title):
+            unlisted[first].append(numbered[0])
         spans[numbered[0]] = (numbered, Bookmark(level, _title(entry, lines, numbered), lines[span[0]].page))
         taken.update(numbered)
+    for places in unlisted.values():
+        if len(places) < _MIN_ENTRIES:
+            continue
+        # One number before several titles is a tab on the page's edge.
+        for at in places:
+            (span, mark) = spans.pop(at)
+            words = _title(_Entry("", "", 0, 0, 0), lines, span[1:])
+            spans[span[1]] = (span[1:], replace(mark, title=words))
     if len(spans) < _MIN_FOUND * len(entries):
         return None, []
     taken |= _banners(lines, [[lines[i] for i in span] for span, _ in spans.values()], taken)
@@ -346,12 +360,36 @@ def _find(
     """The lines that make up the entry's title, the closest match first;
     failing that, a heading that is the title without the list's additions."""
     short = _without_kind(entry.title)
+    whole = _match(_key(entry.title), lines, spots)
+    if whole and short and lines[whole[0]].font_size < large:
+        # Perhaps only named in a chapter's own list of what's in it.
+        heading = _match(_key(short), lines, [i for i in spots if lines[i].font_size >= large])
+        whole = heading or whole
     return (
-        _match(_key(entry.title), lines, spots)
+        whole
         or (_match(_key(short), lines, spots) if short else None)
         or _opening(_key(entry.title), lines, spots, large)
         or (_opening(_key(short), lines, spots, large) if short else None)
     )
+
+
+def _by_number(entry: _Entry, lines: list[RawLine], spots: list[int], large: float) -> list[int] | None:
+    """The one heading on the listed page that opens with the listed number and
+    "თავი", when the book words it differently from its own list."""
+    number = [i for i in spots if entry.label and lines[i].font_size >= large
+              and norm(lines[i].text) == norm(entry.label)]
+    kind = [i for i in spots if lines[i].font_size >= large and norm(lines[i].text) in ("თავი", "ნაწილი")]
+    if len(number) != 1 or len(kind) != 1:
+        return None
+    titles = [i for i in spots if i not in (*number, *kind) and lines[i].font_size >= large
+              and re.search(r"[ა-ჰ]{2}", lines[i].text)]
+    if not titles:
+        return None
+    first = max(titles, key=lambda i: (lines[i].font_size, -i))
+    span = [first]
+    while span[-1] + 1 in titles and _continues(lines[span[-1]], lines[span[-1] + 1]):
+        span.append(span[-1] + 1)
+    return [*number, *kind, *span]
 
 
 def _continues(above: RawLine, line: RawLine) -> bool:

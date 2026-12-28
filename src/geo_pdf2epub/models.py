@@ -60,6 +60,10 @@ class ParagraphKind(StrEnum):
     # verse lines split by "\n"; and a stage direction.
     SPEECH = "speech"
     STAGE = "stage"
+    # Pages laid out in columns and boxes (regions.py): the text of a picture,
+    # and a table, its rows split by "\n" and cells by "\t".
+    CAPTION = "caption"
+    TABLE = "table"
 
     @property
     def quoted(self) -> bool:
@@ -73,6 +77,7 @@ class Paragraph:
     kind: ParagraphKind = ParagraphKind.TEXT
     font_size: float = 0.0  # of its first line; tells heading levels apart
     y0: float = 0.0  # top of its first line; places pictures between paragraphs
+    box: int = 0  # paragraphs in one framed box share a number; 0: in no box
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,6 +115,29 @@ class PageImage:
     @property
     def name(self) -> str:
         return f"images/image_{self.key:04}.{self.ext}"
+
+
+Box = tuple[float, float, float, float]  # x0, y0, x1, y1 in PDF points
+
+
+@dataclass(frozen=True, slots=True)
+class Grid:
+    """A table drawn with lines. `rows` is None when cells are merged or hold
+    something other than text: it can only be shown as a picture."""
+
+    box: Box
+    rows: tuple[tuple[str, ...], ...] | None
+
+
+@dataclass(frozen=True, slots=True)
+class PageShapes:
+    """What is drawn on a page besides text (extract.page_shapes)."""
+
+    width: float
+    height: float
+    pictures: tuple[Box, ...] = ()  # photographs and drawings
+    frames: tuple[Box, ...] = ()  # boxes and coloured panels
+    grids: tuple[Grid, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
