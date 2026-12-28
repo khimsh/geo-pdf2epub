@@ -12,6 +12,8 @@ from . import plays
 from .hyphens import HYPHENS, Dehyphenator
 from .messages import note
 from .models import (
+    BOLD_OFF,
+    BOLD_ON,
     FORMULA,
     Note,
     NoteKind,
@@ -70,6 +72,9 @@ _MID_SENTENCE = re.compile(r"(?:[^\W_]|,)$")
 _BROKEN_WORD = re.compile(r"[ა-ჰ][-\u00ad‐]$")
 _WORD_START = re.compile(r"[ა-ჰ]{2}|[ა-ჰ](?![.)])")
 # An exercise's number, its text set in from it: "7.12. 1) იპოვეთ".
+# An exercise's bold number, "4.47."; and an item's, "2)".
+_EXERCISE = re.compile(rf"{BOLD_ON}\d{{1,3}}\.\d{{1,3}}\.{BOLD_OFF}")
+_ITEM = re.compile(r"\d{1,2}\)\s")
 _NUMBERED = re.compile(r"\W*\d{1,3}\s*[.)]")
 # A figure's number under it, or beside the text: "ნახ. 25".
 _CAPTION = re.compile(r"(?:ნახ|სურ)\.?\s*\d+\W*")
@@ -689,6 +694,7 @@ def build_paragraphs(
         )
         starts_new = not heading_continues and not carries_on and (
             prev is None
+            or _EXERCISE.match(text) is not None
             or gap
             or spaced
             or layout.indented(line)
@@ -728,6 +734,8 @@ def build_paragraphs(
     paras += captions
     paras.extend(quote_paragraphs(quote, dehyphenator, layout.right))
 
+    paras = _without_false_verse(paras)
+
     if paras and paras[-1].kind == ParagraphKind.SCENE_BREAK:
         paras.pop()
     if not layout.justified and not uses_indent and layout.paragraph_gap is None and paras:
@@ -737,3 +745,18 @@ def build_paragraphs(
     if summary := dehyphenator.summary():
         notes.append(summary)
     return paras, notes
+
+
+_VERSE = (ParagraphKind.POEM, ParagraphKind.VERSE, ParagraphKind.ATTRIBUTION)
+
+
+def _without_false_verse(paras: list[Paragraph]) -> list[Paragraph]:
+    """Short lines with formulas or numbered items are exercises, not verse."""
+    out: list[Paragraph] = []
+    for p in paras:
+        lines = p.text.split("\n")
+        if p.kind in _VERSE and any(FORMULA.search(ln) or _ITEM.match(plain(ln).lstrip()) for ln in lines):
+            out += [replace(p, text=ln, kind=ParagraphKind.TEXT) for ln in lines if ln.strip()]
+        else:
+            out.append(p)
+    return out

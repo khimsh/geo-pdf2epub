@@ -197,27 +197,91 @@ def _indexes(glyphs: list[Glyph]) -> list[_Part]:
         for host in glyphs:
             if (
                 not host.text and host is not g and g.size <= _SMALL * host.size
-                and -0.3 * host.size <= g.x0 - host.x1 <= 0.3 * host.size
+                and -0.3 * host.size <= g.x0 - host.x1 <= 0.35 * host.size
                 and _RAISED * host.size <= abs(g.base - host.base) <= 0.8 * host.size
                 and (host.c.isalnum() or host.c in ")]′|∪∩°")
             ):
                 out.append(_Part(union(g.box, host.box), [host, g], strong=False))
                 break
-    # Digits in a Georgian font: a lowered one is an index ("1000" in base 2);
+    # Digits in a Georgian font: a lowered one is an index ("1000" in base 2, β1);
     # a raised one may be a footnote's, unless its number is being reckoned with.
     digits = [g for g in glyphs if g.text and g.c in "0123456789"]
     for g in digits:
-        for host in digits:
+        for host in glyphs:
+            letter = not host.text and host.c.isalpha() and g.base > host.base
             if (
-                g.size <= _SMALL * host.size and -0.3 * host.size <= g.x0 - host.x1 <= 0.3 * host.size
+                (letter or host.text and host.c in "0123456789")
+                and g.size <= _SMALL * host.size and -0.4 * host.size <= g.x0 - host.x1 <= 0.3 * host.size
                 and _RAISED * host.size <= abs(g.base - host.base) <= 0.8 * host.size
             ):
-                number, index = _number(host, digits), _number(g, digits)
+                number, index = [host] if letter else _number(host, digits), _number(g, digits)
                 if g.base < host.base and not _reckoned(number, glyphs):
                     continue
                 out.append(_Part(_around(g.box, number + index), number + index, strong=False))
                 break
+    # The lower half of an index written as a slanted fraction: log½.
+    halves = [g for g in small if g.c.isdigit()]
+    for part in list(out):
+        one = part.glyphs[-1]
+        for g in halves:
+            if (
+                one.c.isdigit() and abs(g.size - one.size) < 0.1 and -0.3 * g.size <= g.x0 - one.x1 <= 0.6 * g.size
+                and 0.5 * g.size <= g.base - one.base <= 1.1 * g.size
+            ):
+                out.append(_Part(union(one.box, g.box), [one, g], strong=False))
     return out
+
+
+_LIFTED = dict(zip("0123456789-–−+°∗*", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁻⁻⁺°∗*"))
+_UNIT = re.compile(r"(?:^|[\W\d_])(?:[კსდმ]?მ)$")
+
+
+def _lifted(glyphs: Sequence[Glyph]) -> dict[int, tuple[str, Glyph]]:
+    """Raised signs in running text that are no footnote's, as they're written
+    in plain text: a unit's power (მ²), 10⁶, 60°, the minutes of 12³⁰ სთ."""
+    out: dict[int, tuple[str, Glyph]] = {}
+    rows: dict[float, list[Glyph]] = {}
+    for g in glyphs:
+        rows.setdefault(round(g.base, 1), []).append(g)
+    for row in rows.values():
+        row.sort(key=lambda g: g.x0)
+    for g in glyphs:
+        if g.c not in _LIFTED:
+            continue
+        for host in glyphs:
+            if not (
+                g.size <= _SMALL * host.size and -0.3 * host.size <= g.x0 - host.x1 <= 0.3 * host.size
+                and 0.25 * host.size <= host.base - g.base <= 0.6 * host.size
+            ):
+                continue
+            row = rows[round(host.base, 1)]
+            at = next(i for i, h in enumerate(row) if h is host)
+            before = "".join(h.c for h in row[max(0, at - 5) : at + 1])
+            after = "".join(h.c for h in row[at + 1 : at + 3])
+            run = _run(g, [h for h in rows[round(g.base, 1)] if h.size == g.size and h.c in _LIFTED])
+            power = _UNIT.search(before) or re.search(r"(?:^|\D)10$", before)
+            if g.c in "°∗*" or power or (host.c.isdigit() and after == "სთ"):
+                out.update({id(h.raw): (_LIFTED[h.c], host) for h in run})
+            break
+    return out
+
+
+def _lowered_to_line(line: dict[str, Any], lifted: dict[int, tuple[str, Glyph]]) -> dict[str, Any]:
+    """The line with its raised signs as characters of the text's own line."""
+    if not any(id(c) in lifted for s in line["spans"] for c in s["chars"]):
+        return line
+    spans: list[dict[str, Any]] = []
+    for span in line["spans"]:
+        chars: list[dict[str, Any]] = []
+        for char in span["chars"]:
+            if id(char) in lifted:
+                c, host = lifted[id(char)]
+                x0, y0, x1, y1 = char["bbox"]
+                x0 = host.x1 if x0 - host.x1 < 0.3 * host.size else x0
+                char = {**char, "c": c, "bbox": (x0, y0, x1, y1), "origin": (x0, host.base)}
+            chars.append(char)
+        spans.append({**span, "chars": chars})
+    return {**line, "spans": spans}
 
 
 def _number(end: Glyph, digits: Sequence[Glyph]) -> list[Glyph]:
@@ -299,6 +363,7 @@ def find(glyphs: list[Glyph], bars: Sequence[Box], roots: Sequence[Box]) -> list
     parts = [p for p in parts if not p.unread or any(_RELATION.match(g.c) for g in p.glyphs)]
     for part in parts:
         _take_words(part, glyphs)
+        _take_covered(part, glyphs)
         _trim(part)
     return [p for p in parts if p.glyphs]
 
@@ -369,6 +434,16 @@ def _take_words(part: _Part, glyphs: list[Glyph]) -> None:
         g for g in glyphs
         if id(g) not in has and part.box[0] < g.middle < part.box[2]
         and part.box[1] < g.base - 0.3 * g.size < part.box[3]
+    ]
+
+
+def _take_covered(part: _Part, glyphs: list[Glyph]) -> None:
+    """A sign of the text's font that the picture shows: "=" in "y = x²"."""
+    has = set(map(id, part.glyphs))
+    part.glyphs += [
+        g for g in glyphs
+        if g.text and id(g) not in has and _RELATION.match(g.c)
+        and part.box[0] <= g.x0 and g.x1 <= part.box[2] and part.box[1] < g.base - 0.3 * g.size < part.box[3]
     ]
 
 
@@ -492,6 +567,8 @@ def replace_in(
     gone = {id(g.raw) for part in parts for g in part.glyphs}
     free = [g for g in glyphs if id(g.raw) not in gone and not g.c.isspace()]
     spots = [(baseline(part, free), part) for part in parts]
+    lifted = _lifted(free)
+    lines = [_lowered_to_line(line, lifted) for line in lines]
     pieces: list[_Piece] = []
     others: Lines = []
     for number, line in enumerate(lines):

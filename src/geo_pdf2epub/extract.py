@@ -73,8 +73,12 @@ _NORMALIZE = str.maketrans(
 _LEADER = re.compile("[\x00-\x08]?\ufffd{4,}")
 
 
+# The room a raised sign takes, before an ending: "60° -იანი".
+_AFTER_RAISED = re.compile(r"(?<=[°⁰¹²³⁴⁵⁶⁷⁸⁹]) (?=-[ა-ჿ]|[,.;])")
+
+
 def normalize_text(text: str) -> str:
-    return _LEADER.sub(" ... ", text.translate(_NORMALIZE))
+    return _AFTER_RAISED.sub("", _LEADER.sub(" ... ", text.translate(_NORMALIZE)))
 
 
 class PdfError(Exception):
@@ -265,7 +269,15 @@ def _page_lines(
     result: list[RawLine] = []
     drawn: list[int] = []  # when each line was drawn, for drop_hidden
     # As they come, blocks are in drawing order; read them top to bottom.
+    # On a page of plain text, bottoms a hair apart are one row's: left to right.
     order = sorted(enumerate(data["blocks"]), key=lambda b: (b[1]["bbox"][3], b[1]["bbox"][0]))
+    rows: list[list[tuple[int, Any]]] = []
+    for entry in order:
+        if found is not None and wide and rows and entry[1]["bbox"][3] - rows[-1][0][1]["bbox"][3] < 0.5:
+            rows[-1].append(entry)
+        else:
+            rows.append([entry])
+    order = [entry for row in rows for entry in sorted(row, key=lambda b: b[1]["bbox"][0])]
     for number, block in order:
         if block.get("type") != 0:  # 0 = text, 1 = image
             continue

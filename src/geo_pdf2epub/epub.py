@@ -65,7 +65,9 @@ img.float-left { float: left; margin: 0.2em 0.8em 0.2em 0; }
 img.float-right { float: right; margin: 0.2em 0 0.2em 0.8em; }
 figure.image { margin: 1em 0; text-align: center; page-break-inside: avoid; break-inside: avoid; }
 p.formula { text-indent: 0; text-align: center; margin: 0.5em 0; }
-p.maths { text-align: left; }
+p.maths { text-align: left; margin: 0.5em 0; }
+p.exercise { text-indent: 0; margin: 1.2em 0 0.5em; }
+span.item { white-space: nowrap; }
 p.caption { text-indent: 0; text-align: center; font-size: 0.85em; margin: 0 0 1em; }
 aside.box { border: 1px solid #999; border-radius: 0.4em; padding: 0.5em 0.8em; margin: 1em 0; }
 aside.box p { text-indent: 0; margin: 0.3em 0; }
@@ -82,6 +84,8 @@ figure.image img { max-width: 100%; max-height: 95vh; height: auto; object-fit: 
 PART_BYTES = 150_000
 # Prefer cutting at a scene break; past this many bytes, cut at any paragraph.
 PART_BYTES_MAX = 220_000
+# The markup of a formula's picture.
+_FORMULA_BYTES = 200
 
 
 # Where a long chapter may be cut when no scene break comes.
@@ -111,7 +115,7 @@ def split_parts(chapter: Chapter, budget: int = PART_BYTES) -> list[Chapter]:
             parts.append(Chapter(title=chapter.title, heading=chapter.heading))
             size = 0
         parts[-1].paragraphs.append(p)
-        size += len(p.text.encode())
+        size += len(p.text.encode()) + _FORMULA_BYTES * len(FORMULA.findall(p.text))
 
     return parts
 
@@ -258,6 +262,11 @@ def build_epub(
 # Signs of a formula; one with this many in a short paragraph is mostly formulas.
 _SIGN = re.compile("[=<>≤≥≠±∓∪∩⊂⊄∈⋅⇔⇒]|[\U000F0000-\U000FFFFD]")
 MATHS_SIGNS = 3
+# An exercise's number, "4.47.", often set right against what follows it.
+_EXERCISE = re.compile(rf"({BOLD_ON}\d{{1,3}}\.\d{{1,3}}\.{BOLD_OFF})\s*")
+# A formula with the number before it and the mark after it.
+_ITEM = re.compile(rf"(?:(\d{{1,2}}\))\s*)?({FORMULA.pattern})(?:\s*([;.,](?!\w)))?")
+_ITEM_WIDTH = 18  # em; a wider one has to be free to start a new line
 _NUMBERED = re.compile(r"(?:\d{1,3}\.)*\d{1,3}[.)]")
 
 
@@ -271,14 +280,20 @@ def _with_formulas(html: str, formulas: Sequence[Formula]) -> str:
     """Formulas as pictures that grow with the type and stand on its line."""
 
     def picture(m: re.Match[str]) -> str:
-        f = formulas[ord(m[0]) - 0xF0000]
+        f = formulas[ord(m[2]) - 0xF0000]
         height, below = f.box[3] - f.box[1] + 0.6, f.box[3] + 0.3 - f.baseline
-        return (
+        image = (
             f'<img class="formula" src="{f.name}" alt="{escape(f.reading, quote=True)}" '
             f'style="height: {height / f.size:.2f}em; vertical-align: {-below / f.size:.2f}em"/>'
         )
+        number, mark = f"{m[1]}\u00a0" if m[1] else "", m[3] or ""
+        if not number and not mark:
+            return image
+        if (f.box[2] - f.box[0]) / f.size > _ITEM_WIDTH:
+            return f"{m[1] + ' ' if m[1] else ''}{image}{mark}"
+        return f'<span class="item">{number}{image}{mark}</span>'
 
-    return FORMULA.sub(picture, html)
+    return _ITEM.sub(picture, html)
 
 
 # Image formats that are compressed already: deflating them gains nothing.
@@ -588,8 +603,12 @@ def _chapter_html(
                 # A formula set out on its own line; not an exercise's: "4.47. 1)".
                 alone = FORMULA.search(bare) and not re.search(r"[^\W\d]", bare) and not _NUMBERED.match(bare)
                 maths = _is_maths(bare) or FORMULA.search(bare) and _NUMBERED.match(bare)
-                opening = '<p class="formula">' if alone else '<p class="maths">' if maths else "<p>"
-                parts.append(f"{opening}{inline(paragraph.text)}</p>")
+                text = _EXERCISE.sub(r"\1 ", paragraph.text)
+                named = ["formula"] if alone else ["maths"] if maths else []
+                if _EXERCISE.match(paragraph.text):
+                    named.append("exercise")
+                opening = f'<p class="{" ".join(named)}">' if named else "<p>"
+                parts.append(f"{opening}{inline(text)}</p>")
     if in_quote:
         parts.append("</blockquote>")
     if box:
