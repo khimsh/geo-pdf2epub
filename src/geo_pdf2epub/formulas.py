@@ -3,13 +3,15 @@
 A fraction, a root, a power or a tall bracket is printed as loose characters
 at different heights and a few drawn lines. Read as text it falls to pieces,
 so such a formula is cut out as one small picture and stands in the text as a
-single character (models.FORMULA). "x + y = 3" stays text.
+single character (models.FORMULA). "x + y = 3" stays text, unless it has a
+sign whose character isn't known: then the picture is the only sure copy.
 """
 
 from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
@@ -25,6 +27,10 @@ _BRACKET = re.compile(r"[\u239b-\u23b1√∑∏∫()\[\]{}|]")
 _PIECE = re.compile("[\u239b-\u23b1]")
 _GEORGIAN = re.compile("[ა-ჿᲐ-Ჿ]")
 _PUNCTUATION = ".,;:"
+# A sign that can't be read, and a piece of a brace lying over or under a row.
+UNREAD = "\ufffd"
+LYING_BRACE = "\ue000"
+_RELATION = re.compile("[=<>≤≥≠≈+−±∓×⋅∪∩⊂∈]")
 _SIGNS = "-–−+×*·"
 # A fraction bar is this thin and this long (points).
 _BAR_HEIGHT = 1.5
@@ -78,6 +84,7 @@ class _Part:
     inner: list[Glyph] = field(default_factory=list)  # over or under a bar
     bars: list[tuple[Box, list[Glyph], list[Glyph]]] = field(default_factory=list)
     strong: bool = True  # more than an index
+    unread: bool = False  # here only for a sign that can't be read
 
 
 def glyph(char: dict[str, Any], c: str, size: float, text: bool) -> Glyph:
@@ -154,24 +161,92 @@ def _seeds(glyphs: list[Glyph], bars: Sequence[Box], roots: Sequence[Box]) -> li
 def _indexes(glyphs: list[Glyph]) -> list[_Part]:
     """Indexes and powers beside a letter or number that isn't Georgian."""
     out: list[_Part] = []
-    small = [g for g in glyphs if not g.text and g.c.isalnum()]
+    small = [g for g in glyphs if not g.text and (g.c.isalnum() or g.c in "-–−+°(∞")]
     for g in small:
         for host in glyphs:
             if (
                 not host.text and host is not g and g.size <= _SMALL * host.size
                 and -0.3 * host.size <= g.x0 - host.x1 <= 0.3 * host.size
                 and _RAISED * host.size <= abs(g.base - host.base) <= 0.8 * host.size
-                and (host.c.isalnum() or host.c in ")]′|")
+                and (host.c.isalnum() or host.c in ")]′|∪∩°")
             ):
                 out.append(_Part(union(g.box, host.box), [host, g], strong=False))
                 break
+    # Digits in a Georgian font: a lowered one is an index ("1000" in base 2);
+    # a raised one may be a footnote's, unless its number is being reckoned with.
+    digits = [g for g in glyphs if g.text and g.c in "0123456789"]
+    for g in digits:
+        for host in digits:
+            if (
+                g.size <= _SMALL * host.size and -0.3 * host.size <= g.x0 - host.x1 <= 0.3 * host.size
+                and _RAISED * host.size <= abs(g.base - host.base) <= 0.8 * host.size
+            ):
+                number, index = _number(host, digits), _number(g, digits)
+                if g.base < host.base and not _reckoned(number, glyphs):
+                    continue
+                out.append(_Part(_around(g.box, number + index), number + index, strong=False))
+                break
+    return out
+
+
+def _number(end: Glyph, digits: Sequence[Glyph]) -> list[Glyph]:
+    """The digits set together with this one."""
+    return _run(end, [g for g in digits if g.size == end.size and abs(g.base - end.base) < 0.5])
+
+
+def _run(one: Glyph, row: Iterable[Glyph]) -> list[Glyph]:
+    """The characters of a row that stand together with this one."""
+    row = sorted(row, key=lambda g: g.x0)
+    first = last = next(i for i, g in enumerate(row) if g is one)
+    while first and row[first].x0 - row[first - 1].x1 <= 0.15 * one.size:
+        first -= 1
+    while last + 1 < len(row) and row[last + 1].x0 - row[last].x1 <= 0.15 * one.size:
+        last += 1
+    return row[first : last + 1]
+
+
+def _reckoned(number: Sequence[Glyph], glyphs: Sequence[Glyph]) -> bool:
+    """Whether a multiplication, plus or equals sign stands right before a number."""
+    first = number[0]
+    return any(
+        _RELATION.match(g.c) and abs(g.base - first.base) < 0.2 * first.size
+        and -0.1 * first.size <= first.x0 - g.x1 <= _GAP * first.size
+        for g in glyphs
+    )
+
+
+def _is_unread(c: str) -> bool:
+    return c == UNREAD or unicodedata.category(c) in ("Cc", "Co", "Cn")
+
+
+def _unread(glyphs: list[Glyph]) -> list[_Part]:
+    """Signs the text can't be trusted for: unknown ones, and those put
+    together from two characters (an empty set as a zero with a stroke)."""
+    out: list[_Part] = []
+    for g in glyphs:
+        if g.text:
+            continue
+        if g.c == LYING_BRACE:
+            out.append(_Part(g.box, [g], strong=False))
+        elif _is_unread(g.c):
+            out.append(_Part(g.box, [g], strong=False, unread=True))
+        elif g.c in "\\/":
+            struck = [
+                h for h in glyphs
+                if h is not g and not h.text and h.c not in "\\/" and abs(h.base - g.base) < 0.3 * g.size
+                and abs(h.middle - g.middle) < 0.15 * g.size
+            ]
+            if struck:
+                out.append(_Part(_around(g.box, struck), [g, *struck], strong=False))
     return out
 
 
 def find(glyphs: list[Glyph], bars: Sequence[Box], roots: Sequence[Box]) -> list[_Part]:
     """The page's formulas that need a picture, each with all its characters."""
     glyphs = [g for g in glyphs if not g.c.isspace()]
-    parts = _joined([*_seeds(glyphs, bars, roots), *_indexes(glyphs)])
+    parts = _joined([*_seeds(glyphs, bars, roots), *_indexes(glyphs), *_unread(glyphs)])
+    for part in parts:
+        _take_braced(part, glyphs)
     grown = True
     while grown:
         grown = False
@@ -189,6 +264,8 @@ def find(glyphs: list[Glyph], bars: Sequence[Box], roots: Sequence[Box]) -> list
                     has.add(id(g))
                     grown = True
         parts = _joined(parts)
+    # An unknown sign alone is a bullet or a leader; with "=" it's a formula.
+    parts = [p for p in parts if not p.unread or any(_RELATION.match(g.c) for g in p.glyphs)]
     for part in parts:
         _take_words(part, glyphs)
         _trim(part)
@@ -213,6 +290,7 @@ def _joined(parts: list[_Part]) -> list[_Part]:
                         union(part.box, other.box),
                         part.glyphs + [g for g in other.glyphs if id(g) not in known],
                         part.inner + other.inner, part.bars + other.bars, part.strong or other.strong,
+                        part.unread and other.unread,
                     )
                     del out[k]
                     again = True
@@ -227,6 +305,22 @@ def _one_bracket(a: _Part, b: _Part) -> bool:
         abs(g.x0 - h.x0) < 1 and max(g.top, h.top) - min(g.bottom, h.bottom) < 1
         for g in a.glyphs if _PIECE.match(g.c) for h in b.glyphs if _PIECE.match(h.c)
     )
+
+
+def _take_braced(part: _Part, glyphs: list[Glyph]) -> None:
+    """The row a lying brace holds and its label ("n times") belong to it."""
+    brace = [g for g in part.glyphs if g.c == LYING_BRACE]
+    if not brace:
+        return
+    has = set(map(id, part.glyphs))
+    left, right = min(g.x0 for g in brace), max(g.x1 for g in brace)
+    size, base = brace[0].size, brace[0].base
+    held = [
+        g for g in glyphs
+        if id(g) not in has and left - 1 <= g.middle <= right + 1 and abs(g.base - base) <= 1.3 * size
+    ]
+    part.glyphs += held
+    part.box = _around(part.box, held)
 
 
 def _take_words(part: _Part, glyphs: list[Glyph]) -> None:
@@ -307,10 +401,28 @@ def reading(part: _Part) -> str:
         sides = ["".join(g.c for g in sorted(s, key=lambda g: g.x0) if id(g) not in done) for s in (over, under)]
         items.append((bar[0], 0, f"{sides[0]}/{sides[1]}"))
         done |= {id(g) for g in over + under}
+    # What a lying brace says of its row ("n times") is read after the row.
+    for brace in (g for g in part.glyphs if g.c == LYING_BRACE):
+        near = [g for g in part.glyphs if id(g) not in done and abs(g.base - brace.base) <= 1.3 * brace.size]
+        words = [g for g in near if _GEORGIAN.match(g.c)]
+        if word := min(words, key=lambda g: abs(g.middle - brace.middle), default=None):
+            label = _run(word, [g for g in near if abs(g.base - word.base) < 0.5])
+            items.append((_brace_end(brace, part), 0, f" ({''.join(g.c for g in label)}) "))
+            done |= set(map(id, label))
     for g in part.glyphs:
-        if id(g) not in done and not re.match("[\u239b-\u23b1]", g.c):
+        if id(g) not in done and not _PIECE.match(g.c) and not _is_unread(g.c):
             items.append((g.x0, g.base, g.c))
     return "".join(t for _, _, t in sorted(items))
+
+
+def _brace_end(brace: Glyph, part: _Part) -> float:
+    """Where the pieces of a lying brace end."""
+    pieces = [g for g in part.glyphs if g.c == LYING_BRACE and abs(g.base - brace.base) < 1]
+    end = brace.x1
+    for g in sorted(pieces, key=lambda g: g.x0):
+        if g.x0 <= end + 1:
+            end = max(end, g.x1)
+    return end
 
 
 Lines = list[dict[str, Any]]

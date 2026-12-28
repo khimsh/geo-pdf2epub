@@ -283,13 +283,18 @@ def _page_lines(
     return merge_split_lines(drop_overprints(drop_hidden(result, drawn)))
 
 
-# MathType's font for dots prints them for plain letters.
-_MT_EXTRA = {"K": "…", "L": "⋯", "M": "⋮", "O": "⋱"}
+# MathType's font (also Word's equation editor's) prints signs for plain
+# letters, and for digits the pieces of a brace lying over or under a row.
+_MT_EXTRA = {"K": "…", "L": "⋯", "M": "⋮", "O": "⋱", "U": "∪", "I": "∩", "m": "∓", "o": "°"}
+_MT_EXTRA |= dict.fromkeys("12345678", "")
+
+
+def _is_mt_extra(font: str) -> bool:
+    return _font_name(font).replace("-", "").startswith("MTExtra")
 
 
 def _table(font: str, tables: Mapping[str, dict[str, str]]) -> Mapping[str, str] | None:
-    name = _font_name(font)
-    return _MT_EXTRA if name.replace("-", "").startswith("MTExtra") else tables.get(name)
+    return _MT_EXTRA if _is_mt_extra(font) else tables.get(_font_name(font))
 
 
 def _glyphs(
@@ -305,6 +310,8 @@ def _glyphs(
                 for char in span["chars"]:
                     c = table.get(char["c"], char["c"]) if table else char["c"]
                     c = (fixes or {}).get(_origin(*char["origin"]), c)
+                    if _is_mt_extra(span["font"]) and not char["c"].isspace():
+                        c = _MT_EXTRA.get(char["c"], formulas.UNREAD) or formulas.LYING_BRACE
                     if c:
                         text = _font_name(span["font"]) in tables or "ა" <= c <= "ჿ"
                         out.append(formulas.glyph(char, c, span["size"], text))

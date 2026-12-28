@@ -122,3 +122,35 @@ def test_a_formula_a_little_off_its_line_stands_on_it() -> None:
     part = formulas.find(glyphs, (), ())[0]
     assert formulas.baseline(part, put("1)", 40, 100)) == 100
     assert formulas.baseline(part, put("1)", 40, 110)) == 98
+
+
+def test_a_power_that_starts_with_a_minus_belongs_to_its_number() -> None:
+    glyphs = [*put("y=2", 50, 100), *put("−x", 66, 95.5, 7), *put("+4", 76, 100)]
+    assert found(glyphs) == ["y=2−x+4"]
+
+
+def test_a_formula_with_an_unknown_sign_is_a_picture_and_a_bullet_is_not() -> None:
+    assert len(formulas.find(put("A\ue123B=C", 50, 100), [], [])) == 1
+    assert not formulas.find(put("\uf0b6 A", 50, 100), [], [])
+
+
+def test_lowered_digits_in_a_georgian_font_are_indexes_raised_ones_may_be_notes() -> None:
+    lowered = [*put("8", 50, 100, words=True), *put("10", 55, 102, 7, words=True)]
+    assert found(lowered) == ["810"]
+    raised = [*put("8", 50, 100, words=True), *put("1", 55, 96, 7, words=True)]
+    assert not found(raised)
+    assert found([*put("⋅", 45, 100), *raised]) == ["⋅81"]
+
+
+def test_a_lying_brace_takes_its_row_and_label() -> None:
+    row = put("m+m", 50, 100)
+    brace = put(formulas.LYING_BRACE * 3, 50, 107)
+    label = put("nჯერ", 50, 114, 6, words=True)
+    parts = formulas.find([*row, *brace, *label], [], [])
+    assert len(parts) == 1 and len(parts[0].glyphs) == 10
+    assert formulas.reading(parts[0]).split() == ["m+m", "(nჯერ)"]
+
+
+def test_mathtype_signs_are_read() -> None:
+    table = extract._table("ABCDEF+MT-Extra", {})
+    assert table and [table[c] for c in "UImo"] == ["∪", "∩", "∓", "°"]
