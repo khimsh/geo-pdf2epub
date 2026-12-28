@@ -35,6 +35,7 @@ from geo_pdf2epub.models import (
     BOLD_OFF,
     BOLD_ON,
     FOOTNOTE_REF,
+    FORMULA,
     IMAGE_REF,
     ITALIC_OFF,
     ITALIC_ON,
@@ -71,6 +72,8 @@ def text_dump(result: Result) -> list[str]:
             out.append(f"{'│ ' if p.box else ''}{kind}{readable(p.text)}")
         for fn in chapter.footnotes:
             out.append(f"[^{fn.id}] ({fn.label}) {readable(fn.text)}")
+    if result.formulas:
+        out = [FORMULA.sub(lambda m: f"⟦{result.formulas[ord(m[0]) - 0xF0000].reading}⟧", line) for line in out]
     return out
 
 
@@ -98,6 +101,7 @@ def stats(result: Result, epubcheck: str | None) -> dict[str, Any]:
         "files": len(files),
         "largest file (KB)": round(max(files.values(), default=0) / 1024),
         "pictures": len(pictures),
+        **({"formulas": len(result.formulas)} if result.formulas else {}),
         "pictures (KB)": round(sum(pictures) / 1024),
         "notes": dict(sorted(notes.items())),
         "hyphens kept": sum(1 for d in hyphen if d.startswith("kept")),

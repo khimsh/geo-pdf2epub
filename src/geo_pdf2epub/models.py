@@ -6,8 +6,10 @@ Nothing here touches files, so each stage is easy to test.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 
@@ -113,6 +115,10 @@ class PageImage:
         return self.y1 - self.y0
 
     @property
+    def box(self) -> Box:
+        return self.x0, self.y0, self.x1, self.y1
+
+    @property
     def name(self) -> str:
         return f"images/image_{self.key:04}.{self.ext}"
 
@@ -199,6 +205,34 @@ IMAGE_REF = re.compile(f"{_IMG_OPEN}(\\d+){_IMG_CLOSE}")
 
 def image_ref(key: int) -> str:
     return f"{_IMG_OPEN}{key}{_IMG_CLOSE}"
+
+
+# A formula shown as a small picture (formulas.py): one character for each, from
+# a private plane, so that it goes through every stage like a letter would.
+FORMULA = re.compile("[\U000F0000-\U000FFFFD]")
+
+
+def formula_char(number: int) -> str:
+    return chr(0xF0000 + number)
+
+
+@dataclass(frozen=True, slots=True)
+class Formula:
+    page: int
+    box: Box
+    baseline: float
+    size: float  # of its type, in points
+    reading: str  # in one line, for screen readers and contents
+    data: bytes = field(default=b"", repr=False)  # PNG
+
+    @property
+    def name(self) -> str:
+        return f"images/formula_{hashlib.sha1(self.data).hexdigest()[:16]}.png"
+
+
+def read_out(text: str, formulas: Sequence[Formula]) -> str:
+    """Text with its formulas in words, where a picture can't be shown."""
+    return FORMULA.sub(lambda m: f" {formulas[ord(m[0]) - 0xF0000].reading} ", text)
 
 
 # Inline bold/italic from the PDF, kept in the text as private-use markers

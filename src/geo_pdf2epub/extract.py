@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import re
+import struct
+import zlib
 from collections import Counter, defaultdict
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
 import pymupdf
 
-from . import legacy, shapes
+from . import formulas, legacy, shapes
 from .clean import LARGER_NUMBER, body_font_size
 from .images import MIN_SIZE
 from .models import (
@@ -20,12 +22,14 @@ from .models import (
     ITALIC_ON,
     PICTURE_FONT,
     Bookmark,
+    Formula,
     Box,
     Crop,
     Look,
     PageImage,
     PageShapes,
     RawLine,
+    formula_char,
     plain,
 )
 
@@ -96,13 +100,19 @@ def extract_lines(
     pages: list[int] | None = None,
     fixed: Counter[str] | None = None,
     old: legacy.OldFonts | None = None,
+    found: list[Formula] | None = None,
+    wide: bool = True,
+    skip: Mapping[int, Sequence[Box]] | None = None,
 ) -> list[RawLine]:
     """Return every text line in reading order (page, then top to bottom).
 
     `pages` limits extraction to those 0-based page indexes. Letters read
     from a font's own table instead of the PDF's broken one (GlyphFixer)
     are counted per font in `fixed`. `old` is the result of `old_fonts`,
-    worked out here if not given.
+    worked out here if not given. With a list in `found`, formulas that don't
+    fit a line of text are put there, and one character for each in the text;
+    `wide` as in formulas.replace_in. Text in the boxes in `skip` (by page) is
+    left out: it's part of a picture.
     """
     tables = (old or old_fonts(pdf_bytes)).tables
     lines: list[RawLine] = []
@@ -112,12 +122,12 @@ def extract_lines(
         indexes = pages if pages is not None else range(doc.page_count)
         for index in indexes:
             page = doc[index]
-            found = _page_lines(page, index, fixer.page(page), tables)
+            on_page = _page_lines(page, index, fixer.page(page), tables, found, wide, (skip or {}).get(index, ()))
             if index in pictured:
-                found = merge_split_lines(
-                    add_lines(found, picture_lines(page, index, pictured[index]))
+                on_page = merge_split_lines(
+                    add_lines(on_page, picture_lines(page, index, pictured[index]))
                 )
-            lines.extend(found)
+            lines.extend(on_page)
         if fixed is not None:
             fixed.update(fixer.fixed)
     return own_size(lines)
@@ -240,9 +250,16 @@ def _page_lines(
     index: int,
     fixes: dict[Origin, str] | None = None,
     tables: Mapping[str, dict[str, str]] | None = None,
+    found: list[Formula] | None = None,
+    wide: bool = True,
+    skip: Sequence[Box] = (),
 ) -> list[RawLine]:
     # "rawdict" has per-character boxes, needed to see slanted (fake italic) text.
     data: dict[str, Any] = page.get_text("rawdict")
+    for span in (s for b in data["blocks"] if skip for ln in b.get("lines", []) for s in ln["spans"]):
+        span["chars"] = [c for c in span["chars"] if not any(shapes.inside(tuple(c["bbox"]), b) > 0.5 for b in skip)]
+    if found is not None:
+        data["blocks"] = _with_formulas(page, data, fixes, tables or {}, found, wide)
     result: list[RawLine] = []
     drawn: list[int] = []  # when each line was drawn, for drop_hidden
     # As they come, blocks are in drawing order; read them top to bottom.
@@ -255,7 +272,7 @@ def _page_lines(
             spans = [
                 part
                 for s in line["spans"]
-                for part in split_slanted(s, upright, fixes, (tables or {}).get(_font_name(s["font"])))
+                for part in split_slanted(s, upright, fixes, _table(s["font"], tables or {}))
             ]
             raw = _make_line({"bbox": line["bbox"], "spans": spans}, index)
             if raw is not None:
@@ -263,6 +280,124 @@ def _page_lines(
                 drawn.append(number)
     return merge_split_lines(drop_overprints(drop_hidden(result, drawn)))
 
+
+# MathType's font for dots prints them for plain letters.
+_MT_EXTRA = {"K": "…", "L": "⋯", "M": "⋮", "O": "⋱"}
+
+
+def _table(font: str, tables: Mapping[str, dict[str, str]]) -> Mapping[str, str] | None:
+    name = _font_name(font)
+    return _MT_EXTRA if name.replace("-", "").startswith("MTExtra") else tables.get(name)
+
+
+def _glyphs(
+    data: dict[str, Any], fixes: dict[Origin, str] | None, tables: Mapping[str, dict[str, str]]
+) -> list[formulas.Glyph]:
+    out: list[formulas.Glyph] = []
+    for block in data["blocks"]:
+        for line in block.get("lines", []):
+            if tuple(line["dir"]) != (1.0, 0.0):
+                continue
+            for span in line["spans"]:
+                table = _table(span["font"], tables)
+                for char in span["chars"]:
+                    c = table.get(char["c"], char["c"]) if table else char["c"]
+                    c = (fixes or {}).get(_origin(*char["origin"]), c)
+                    if c:
+                        text = _font_name(span["font"]) in tables or "ა" <= c <= "ჿ"
+                        out.append(formulas.glyph(char, c, span["size"], text))
+    return out
+
+
+def _roots(page: pymupdf.Page) -> list[Box]:
+    """Drawn root signs: a short slanted stroke running into a level line."""
+    out: list[Box] = []
+    for d in page.get_cdrawings():
+        lines = [i for i in d.get("items", []) if i[0] == "l"]
+        box: Box = tuple(d["rect"])
+        if len(lines) != len(d.get("items", [])) or not 2 <= len(lines) <= 8 or not 5 < box[3] - box[1] < 60:
+            continue
+        slanted = [i for i in lines if abs(i[1][0] - i[2][0]) > 0.3 and abs(i[1][1] - i[2][1]) > 3]
+        level = [i for i in lines if abs(i[1][1] - i[2][1]) < 0.3 and abs(i[1][0] - i[2][0]) > 3
+                 and abs(i[1][1] - box[1]) < 1.5]
+        if slanted and level and all(max(i[1][0], i[2][0]) < box[0] + 0.7 * (box[2] - box[0]) + 3 for i in slanted):
+            out.append(box)
+    return out
+
+
+def _with_formulas(
+    page: pymupdf.Page, data: dict[str, Any], fixes: dict[Origin, str] | None,
+    tables: Mapping[str, dict[str, str]], found: list[Formula], wide: bool,
+) -> list[dict[str, Any]]:
+    """The page's text blocks, with its formulas as single characters."""
+    glyphs = _glyphs(data, fixes, tables)
+    parts = formulas.find(glyphs, _drawn(page)[1], _roots(page))
+    if not parts and not wide:
+        return list(data["blocks"])
+
+    def name(formula: Formula) -> str:
+        found.append(formula)
+        return formula_char(len(found) - 1)
+
+    lines = [line for b in data["blocks"] if b.get("type") == 0 for line in b["lines"]]
+    lines = formulas.replace_in(lines, glyphs, parts, page.number, name, wide)
+    return [{"type": 0, "bbox": line["bbox"], "lines": [line]} for line in lines]
+
+
+def count_formulas(pdf_bytes: bytes, old: legacy.OldFonts, pages: list[int]) -> int:
+    """How many fractions, roots and tall brackets those pages have."""
+    with open_pdf(pdf_bytes) as doc:
+        return sum(
+            part.strong
+            for p in pages
+            for part in formulas.find(
+                _glyphs(doc[p].get_text("rawdict"), None, old.tables), _drawn(doc[p])[1], _roots(doc[p])
+            )
+        )
+
+
+def crop_formulas(pdf_bytes: bytes, found: list[Formula]) -> list[Formula]:
+    """The formulas with their pictures."""
+    out: list[Formula] = []
+    zoom = FORMULA_DPI / 72
+    with open_pdf(pdf_bytes) as doc:
+        for f in found:
+            x0, y0, x1, y1 = f.box
+            clip = pymupdf.Rect(x0 - 0.7, y0 - 0.3, x1 + 0.7, y1 + 0.3)
+            # Moved to whole pixels, so that the same formula is the same picture.
+            place = pymupdf.Matrix(zoom, 0, 0, zoom, -clip.x0 * zoom, -clip.y0 * zoom)
+            pix = doc[f.page].get_displaylist().get_pixmap(
+                matrix=place, clip=clip, alpha=0, colorspace=pymupdf.csGRAY
+            )
+            out.append(replace(f, data=_small_png(pix.samples, pix.width, pix.height, pix.stride)))
+    return out
+
+
+_HIGH = bytes((round(v / 17) << 4) for v in range(256))
+_LOW = bytes(round(v / 17) for v in range(256))
+
+
+def _small_png(gray: bytes, width: int, height: int, stride: int) -> bytes:
+    """A PNG in 16 shades of gray: a book may have thousands of formulas."""
+    rows: list[bytes] = []
+    for y in range(height):
+        row = gray[y * stride : y * stride + width]
+        high, low = row[0::2].translate(_HIGH), row[1::2].translate(_LOW).ljust((width + 1) // 2, b"\0")
+        packed = int.from_bytes(high, "big") | int.from_bytes(low, "big")
+        rows.append(b"\0" + packed.to_bytes(len(high), "big"))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    header = struct.pack(">IIBBBBB", width, height, 4, 0, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + chunk(b"IEND", b"")
+    )
+
+
+# Small type has to stay sharp when it's enlarged.
+FORMULA_DPI = 300
 
 # Word draws a word with text effects (a chapter title in a fancy style) as
 # a picture as tall as its line, about this many times the font size.
@@ -745,7 +880,7 @@ def _cell_text(raw: dict[str, Any], cell: Box, tables: Mapping[str, dict[str, st
                     and cell[1] <= (c["bbox"][1] + c["bbox"][3]) / 2 <= cell[3]
                 ]
                 if chars:
-                    table = tables.get(_font_name(span["font"]))
+                    table = _table(span["font"], tables)
                     spans += split_slanted({**span, "chars": chars}, False, None, table)
             made = _make_line({"bbox": line["bbox"], "spans": spans}, 0) if spans else None
             if made is not None:

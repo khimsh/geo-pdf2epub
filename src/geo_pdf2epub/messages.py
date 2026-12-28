@@ -232,6 +232,10 @@ MESSAGES: dict[str, dict[Lang, Template]] = {
         "ka": "გვერდები სვეტებად და ჩარჩოებად არის აწყობილი: ტექსტი ნაწილ-ნაწილ წავიკითხე "
         "({pictures} სურათი, {tables} ცხრილი, {frames} ჩარჩო)",
     },
+    "formulas": {
+        "en": "{n} formulas (fractions, roots, powers) kept as small pictures in the text",
+        "ka": "{n} ფორმულა (წილადი, ფესვი, ხარისხი) ტექსტში პატარა სურათად დარჩა",
+    },
     "clean.tab": {
         "en": "dropped a tab in the side margin ({n}x)",
         "ka": "მოშორდა გვერდის კიდეზე დაბეჭდილი ჩანართი ({n}-ჯერ)",

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from . import bookmarks as bookmarks_
 from . import (
@@ -15,10 +15,12 @@ from . import (
     epub,
     extract,
     footnotes,
+    formulas as formulas_,
     legacy,
     metadata,
     paragraphs,
     regions,
+    shapes as shapes_,
     spacing,
     titlepage,
     typography as typography_,
@@ -28,19 +30,23 @@ from . import review as review_
 from .metadata import Metadata
 from .messages import note
 from .models import (
+    FORMULA,
     IMAGE_REF,
     Bookmark,
     Box,
     Chapter,
     Crop,
     Footnote,
+    Formula,
     Note,
     NoteKind,
     PageImage,
     PageShapes,
+    Paragraph,
     ParagraphKind,
     RawLine,
     plain,
+    read_out,
 )
 
 
@@ -51,6 +57,7 @@ class Result:
     # What went into the EPUB, for inspection (scripts/check_samples.py).
     chapters: list[Chapter]
     metadata: Metadata
+    formulas: list[Formula] = field(default_factory=list)
 
 
 def convert(
@@ -89,6 +96,23 @@ def convert(
     if shapes is not None and cover_page is not None:
         shapes.pop(cover_page, None)
     pictures = extract.extract_images(pdf_bytes) if images and shapes is None else []
+    formulas: list[Formula] = []
+    if images and _has_formulas(pdf_bytes, lines, old):
+        kept = {line.page for line in lines}
+        figures: dict[int, list[Box]] = {}
+        if shapes is None:  # graphs and tables with formulas in them, as pictures
+            for p, s in extract.page_shapes(pdf_bytes, lines, old=old).items():
+                figures[p] = [*s.pictures, *(g.box for g in s.grids)] if p in kept else []
+            pictures = [
+                *(i for i in pictures if not any(shapes_.inside(i.box, b) > 0.5 for b in figures.get(i.page, []))),
+                *extract.crop_pictures(pdf_bytes, [(p, b) for p, bs in figures.items() for b in bs]),
+            ]
+            pictures = [i for i in pictures if i.data]
+        lines = extract.extract_lines(
+            pdf_bytes, old=old, found=formulas, wide=shapes is None, skip=figures
+        )
+        lines = [line for line in lines if line.page in kept]
+        formulas = extract.crop_formulas(pdf_bytes, formulas)
     result = convert_lines(
         lines,
         title=title,
@@ -101,6 +125,7 @@ def convert(
         typography=typography,
         # The cover page is already the cover.
         images=[img for img in pictures if img.page != cover_page],
+        formulas=formulas,
         shapes=shapes,
         crop=lambda boxes: extract.crop_pictures(pdf_bytes, boxes),
         cover_jpeg=(
@@ -121,6 +146,23 @@ def convert(
 
 # Pages looked at to tell whether a book is laid out in regions.
 SAMPLE_PAGES = 40
+
+
+def _without_gaps(paras: list[Paragraph]) -> list[Paragraph]:
+    """Without scene breaks beside a formula: a tall one needs the room."""
+    def formula(k: int) -> bool:
+        return 0 <= k < len(paras) and FORMULA.search(paras[k].text) is not None
+
+    return [
+        p for k, p in enumerate(paras)
+        if p.kind != ParagraphKind.SCENE_BREAK or not (formula(k - 1) or formula(k + 1))
+    ]
+
+
+def _has_formulas(pdf_bytes: bytes, lines: list[RawLine], old: legacy.OldFonts) -> bool:
+    pages = sorted({ln.page for ln in lines})
+    sample = pages[:: max(1, len(pages) // SAMPLE_PAGES)]
+    return extract.count_formulas(pdf_bytes, old, sample) >= formulas_.ENOUGH * max(1, len(sample))
 
 
 def _shapes(
@@ -207,12 +249,14 @@ def convert_lines(
     bookmarks: list[Bookmark] | None = None,
     title_page: bool = True,
     typography: bool = True,
+    formulas: list[Formula] | None = None,
     shapes: dict[int, PageShapes] | None = None,
     crop: Callable[[list[tuple[int, Box]]], list[PageImage]] | None = None,
 ) -> Result:
     """Everything after extraction. Usable with lines loaded from JSON.
 
     `title_page` makes a title page from the metadata and drops the PDF's;
+    `formulas` are those the lines hold a character for (formulas.py).
     `typography` fixes typing leftovers in punctuation (typography.py).
     With `shapes` the pages are read by regions (regions.py), and `crop` cuts
     pictures out of them.
@@ -265,6 +309,8 @@ def convert_lines(
             lines, chapter_lines, whole_titles=listed is not None
         )
         notes += n
+    if formulas:
+        paras = _without_gaps(paras)
     if spots and shapes is None:
         layout = paragraphs.Layout.of([ln for ln in lines if ln.text.strip()])
         paras, pictures, n = images_.place(paras, spots, layout.right - layout.left)
@@ -290,6 +336,11 @@ def convert_lines(
     floated = {int(k) for ch in chaps for p in ch.paragraphs for k in IMAGE_REF.findall(p.text)}
     used |= {img.name for img in pictures if img.key in floated}
 
+    if formulas:
+        for ch in chaps:
+            if FORMULA.search(ch.title):
+                ch.heading = ch.heading or ch.title
+                ch.title = " ".join(read_out(ch.title, formulas).split())
     book = epub.build_epub(
         chaps,
         title=title,
@@ -297,5 +348,9 @@ def convert_lines(
         cover_jpeg=cover_jpeg,
         images=[img for img in pictures if img.name in used],
         title_page=title_page,
+        formulas=formulas,
     )
-    return Result(epub=book, notes=notes, chapters=chaps, metadata=info)
+    if formulas:
+        notes = [replace(n, context=read_out(n.context, formulas)) for n in notes]
+        notes.insert(0, note(formulas[0].page, NoteKind.OTHER, "formulas", "", n=len(formulas)))
+    return Result(epub=book, notes=notes, chapters=chaps, metadata=info, formulas=formulas or [])

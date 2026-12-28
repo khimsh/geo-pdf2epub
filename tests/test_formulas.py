@@ -1,0 +1,96 @@
+"""Fractions, roots, powers and written-out sums found on a page."""
+
+from __future__ import annotations
+
+import struct
+from typing import Any
+
+import pymupdf
+
+from geo_pdf2epub import epub, extract, formulas
+from geo_pdf2epub.models import Box, Chapter, Formula, Paragraph, ParagraphKind, formula_char, read_out
+
+
+def put(text: str, x: float, base: float, size: float = 10, words: bool = False) -> list[formulas.Glyph]:
+    """Characters half their size wide, next to each other."""
+    out = []
+    for k, c in enumerate(text):
+        x0 = x + 0.5 * size * k
+        raw: dict[str, Any] = {"c": c, "bbox": (x0, base - 0.8 * size, x0 + 0.5 * size, base + 0.2 * size), "origin": (x0, base)}
+        out.append(formulas.glyph(raw, c, size, words))
+    return out
+
+
+def found(glyphs: list[formulas.Glyph], bars: tuple[Box, ...] = (), roots: tuple[Box, ...] = ()) -> list[str]:
+    return [formulas.reading(p) for p in formulas.find(glyphs, bars, roots)]
+
+
+def test_a_fraction_takes_in_what_stands_beside_it_but_not_the_words() -> None:
+    glyphs = [*put("თუ", 50, 100, words=True), *put("x=", 80, 100), *put("1", 93, 93), *put("2", 93, 107),
+              *put(",", 99, 100), *put("მაშინ", 110, 100, words=True)]
+    assert found(glyphs, ((92, 97, 99, 97.5),)) == ["x=1/2"]
+
+
+def test_simple_mathematics_stays_text() -> None:
+    assert found(put("x+y=3", 50, 100)) == []
+
+
+def test_a_line_under_a_word_or_a_table_cell_is_no_fraction() -> None:
+    glyphs = [*put("ზედა", 50, 93, words=True), *put("ქვედა", 50, 107, words=True)]
+    assert found(glyphs, ((50, 97, 75, 97.5),)) == []
+    assert found([*put("3", 50, 93), *put("6", 50, 107)], ((40, 97, 90, 97.5),)) == []
+
+
+def test_powers_roots_and_tall_brackets_need_a_picture() -> None:
+    assert found([*put("a", 50, 100), *put("2", 55, 96, size=7)]) == ["a2"]
+    assert found(put("5", 60, 100), roots=((52, 90, 66, 102),)) == ["5"]
+    assert len(found(put("⎝x", 50, 100))) == 1
+
+
+def test_a_power_on_a_georgian_word_is_a_footnote_or_a_unit_and_stays() -> None:
+    assert found([*put("სიტყვა", 50, 100, words=True), *put("2", 80, 96, size=7)]) == []
+
+
+def test_a_written_out_sum_is_one_picture() -> None:
+    glyphs = [*put("500", 60, 100), *put("−", 50, 106), *put("37", 65, 113)]
+    assert len(parts := formulas.find(glyphs, [(50, 116, 76, 116.5)], [])) == 1
+    assert len(parts[0].glyphs) == 6
+
+
+def pdf() -> bytes:
+    """Two pages with the same line, a fraction in its middle."""
+    doc = pymupdf.open()
+    for _ in range(2):
+        page = doc.new_page(width=300, height=200)
+        page.insert_text((40, 100), "where", fontsize=10)
+        page.insert_text((80, 93), "1", fontsize=10)
+        page.insert_text((80, 107), "2", fontsize=10)
+        page.draw_line((78, 97), (88, 97), width=0.5)
+        page.insert_text((110, 100), "\u10d0 end", fontsize=10)
+    return bytes(doc.tobytes())
+
+
+def test_the_line_is_whole_again_and_equal_formulas_are_one_picture() -> None:
+    book: list[Formula] = []
+    lines = extract.extract_lines(pdf(), found=book)
+    assert len(book) == 2 and len(lines) == 2
+    assert lines[0].text.startswith("where " + formula_char(0)) and lines[0].text.endswith("end")
+    assert formula_char(1) in lines[1].text
+    cut = extract.crop_formulas(pdf(), book)
+    assert cut[0].data and cut[0].name == cut[1].name
+
+
+def test_the_small_png_opens_with_its_shades() -> None:
+    data = extract._small_png(bytes([0, 255, 119, 255, 0, 34]), 3, 2, 3)
+    assert struct.unpack(">II", data[16:24]) == (3, 2)
+    pix = pymupdf.Pixmap(data)
+    assert list(pix.samples)[:: pix.n] == [0, 255, 119, 255, 0, 34]
+
+
+def test_a_formula_in_the_epub_stands_on_the_line_and_can_be_read_out() -> None:
+    f = Formula(0, (10, 80, 20, 110), 100, 10, "1/<2>", b"x")
+    html = epub._with_formulas(f"<p>{formula_char(0)}</p>", [f])
+    assert 'alt="1/&lt;2&gt;"' in html and "height: 3.06em; vertical-align: -1.03em" in html
+    alone = Chapter("t", [Paragraph(f"1) {formula_char(0)};", 0, ParagraphKind.TEXT)])
+    assert '<p class="formula">' in epub._chapter_html(alone, "", {})
+    assert read_out(f"ა{formula_char(0)}", [f]) == "ა 1/<2> "
