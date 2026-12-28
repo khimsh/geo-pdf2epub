@@ -14,8 +14,10 @@ rule looks at the letters around a mark.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 
+from .hyphens import PARTICLES, known_compounds
 from .messages import note
 from .models import FOOTNOTE_REF, STYLE_CHARS, Footnote, Note, NoteKind, Paragraph, ParagraphKind, plain
 
@@ -25,8 +27,18 @@ LETTER = "ა-ჰA-Za-zА-яЁё"
 # (rule, pattern, replacement). Order matters: dashes are made before
 # their spacing is fixed.
 _RULES: list[tuple[str, re.Pattern[str], str]] = [
-    # "_" standing for a dash: between spaces, or opening a paragraph/line.
-    ("typo.underscore_dash", re.compile(rf"(?:(?<=\s)|^)_(?=\s)", re.M), "–"),
+    # "_" standing for a dash (old Georgian fonts draw it as one). Before a
+    # number it's a minus: "[_4; 5]"; between numbers a range: "(1)_(4)".
+    ("typo.underscore_minus", re.compile(rf"(?<=[\s(\[{{;:,])({_M})_(?=\d)"), r"\1−"),
+    ("typo.underscore_dash", re.compile(r"(?<=[\d)])_(?=[\d(])"), "–"),
+    ("typo.underscore_dash", re.compile(r"(?<=\))_(?=[ა-ჰ]{1,3}(?![ა-ჰ]))"), "-"),  # "(2)_ზე"
+    ("typo.underscore_dash", re.compile(r"(?<=[“„\"«])_(?=[“”\"»])"), "–"),
+    # Between spaces, opening a line, or run into the words: "კი_A".
+    ("typo.underscore_dash", re.compile(r"(?:(?<=\s)|^)_(?=\s|$)", re.M), "–"),
+    ("typo.underscore_dash", re.compile(rf"((?:(?<=\s)|^){_M})_(?=[{LETTER}„«])", re.M), r"\1– "),
+    ("typo.underscore_dash", re.compile(rf"([^\s_]{_M})_(?=\s|$)", re.M), r"\1 –"),
+    ("typo.underscore_dash", re.compile(rf"([ა-ჰ]{_M})_(?=[^\s_])"), r"\1 – "),
+    ("typo.underscore_dash", re.compile(rf"([^\s_]{_M})_(?={_M}[ა-ჰ])"), r"\1 – "),
     # U+2012 FIGURE DASH used for dialogue: the en dash is the one fonts have.
     ("typo.figure_dash", re.compile("‒"), "–"),
     # A hyphen between spaces is a dash: "ფრანგულად: - Ou est".
@@ -41,6 +53,15 @@ _RULES: list[tuple[str, re.Pattern[str], str]] = [
     # Not before an ellipsis, which may open a phrase (" ...თურმე").
     ("typo.space_punct", re.compile(rf"([{LETTER}]{_M}) +(?=[,;:!?]|\.(?!\.))"), r"\1"),
 ]
+
+# An address or a file name keeps its "_".
+_ADDRESS = re.compile(r"[A-Za-z]{2}|//|@")
+# A word with a hyphen left in its middle: "ჩანაწე-რი".
+_SPLIT = re.compile(r"(?<![\w-])([ა-ჰ]{2,})-([ა-ჰ]{2,})(?![\w-])")
+_UNDERSCORED = re.compile(r"(?<![\w-])([ა-ჰ]+)_([ა-ჰ]+)(?![\w-])")
+_WORD = re.compile(r"(?<![\w-])[ა-ჰ]+(?:-[ა-ჰ]+)*(?![\w-])")
+# The book writes the word whole at least this many times.
+MIN_WHOLE = 3
 
 _STYLE = re.compile(f"[{STYLE_CHARS}]")
 # Before an opening quote: start, space, bracket or dash.
@@ -101,15 +122,48 @@ def _quotes(text: str, page: int, fixed: _Count, unsure: _Count) -> str:
 
 @dataclass(slots=True)
 class _Fixer:
+    words: Counter[str] = field(default_factory=Counter)  # the book's, for `_whole`
     counts: dict[str, _Count] = field(default_factory=dict)
 
     def count(self, key: str) -> _Count:
         return self.counts.setdefault(key, _Count())
 
     def fix(self, text: str, page: int) -> str:
+        text = self._compounds(text, page)
         for key, pattern, repl in _RULES:
             text = self._sub(key, pattern, repl, text, page)
+        text = self._whole(text, page)
         return _quotes(text, page, self.count("typo.quotes"), self.count("typo.quotes_unsure"))
+
+    def _compounds(self, text: str, page: int) -> str:
+        """With "-" for a "_" in a word written with a hyphen elsewhere: "ძალ_ღონით"."""
+        def one(m: re.Match[str]) -> str:
+            word = f"{m[1]}-{m[2]}"
+            stems = known_compounds().get(m[1], ())
+            if not self.words[word] and not (stems and m[2].startswith(stems)):
+                return m[0]
+            self.count("typo.underscore_dash").add(page, m[0], word)
+            return word
+
+        return _UNDERSCORED.sub(one, text)
+
+    def _whole(self, text: str, page: int) -> str:
+        """Without a hyphen left inside a word: it's seen so only once, whole
+        several times, and its parts aren't words, as those of "ციხე-კოშკი"
+        are, nor alike, as those of "ალთა-ბალთა"."""
+        count = self.count("typo.split_word")
+
+        def one(m: re.Match[str]) -> str:
+            x, y = m.groups()
+            if (
+                self.words[m[0]] > 1 or self.words[x + y] < MIN_WHOLE or self.words[x] or self.words[y]
+                or x[-2:] == y[-2:] or x[-3:] in y or y in PARTICLES or x in known_compounds()
+            ):
+                return m[0]
+            count.add(page, m[0], x + y)
+            return x + y
+
+        return _SPLIT.sub(one, text)
 
     def _sub(self, key: str, pattern: re.Pattern[str], repl: str, text: str, page: int) -> str:
         count = self.count(key)
@@ -117,6 +171,10 @@ class _Fixer:
         def one(m: re.Match[str]) -> str:
             new = m.expand(repl)
             s, e = m.span()
+            if key.startswith("typo.underscore"):
+                left, right = m.string[:s].split(" ")[-1], m.string[e:].split(" ")[0]
+                if _ADDRESS.search(plain(left)) or _ADDRESS.search(plain(right)):
+                    return m[0]
             after = m.string[:s] + new + m.string[e:]
             count.add(page, _snippet(m.string, s, e), _snippet(after, s, s + len(new)))
             return new
@@ -140,6 +198,8 @@ def fix(
 ) -> tuple[list[Paragraph], list[Footnote], list[Note]]:
     """Paragraphs and footnotes with typing leftovers fixed, and a note per rule."""
     fixer = _Fixer()
+    for text in [p.text for p in paragraphs if p.kind not in _SKIP] + [fn.text for fn in footnotes]:
+        fixer.words.update(_WORD.findall(plain(text)))
     for p in paragraphs:
         if p.kind not in _SKIP:
             p.text = fixer.fix(p.text, p.page)

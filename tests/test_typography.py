@@ -99,3 +99,37 @@ def test_footnotes_are_fixed_and_pictures_are_not_touched() -> None:
 def test_examples_leave_out_footnote_markers_and_line_breaks() -> None:
     _, _, notes = fix([Paragraph(f"chatte?{footnote_ref(7)} - მისი\nსტრიქონი", 0)], [])
     assert notes[0].context == "chatte? - მისი / სტრიქონი → chatte? – მისი / სტრიქონი"
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (f"კი_{ITALIC_ON}A{ITALIC_OFF}-ს აუცილებელი", f"კი – {ITALIC_ON}A{ITALIC_OFF}-ს აუცილებელი"),
+        ("უდიდესი_არ გააჩნია", "უდიდესი – არ გააჩნია"),
+        ("სიმრავლისა კი_0.", "სიმრავლისა კი – 0."),
+        ("სიმრავლე_ E(y)", "სიმრავლე – E(y)"),
+        ("7 და 9_კენტი", "7 და 9 – კენტი"),
+        ("როცა a < 0 _ქვევით", "როცა a < 0 – ქვევით"),
+        ("მონაკვეთი [_4; 5], _1,3", "მონაკვეთი [−4; 5], −1,3"),
+        ("(1)_(4) ფორმულები, 4.24_4.26", "(1)–(4) ფორმულები, 4.24–4.26"),
+        ("ნიშანი “_” აქვს", "ნიშანი “–” აქვს"),
+        ("ა) ________", "ა) ________"),
+        ("https://a.ge/x?utm_source=1 g_yRnFq", "https://a.ge/x?utm_source=1 g_yRnFq"),
+    ],
+)
+def test_underscore_run_into_words_and_numbers(before: str, after: str) -> None:
+    assert fixed(before) == after
+
+
+def test_a_hyphen_left_inside_a_word_goes_when_the_book_writes_it_whole() -> None:
+    def last(text: str, *book: str) -> str:
+        return fix([Paragraph(t, 0) for t in (*book, text)], [])[0][-1].text
+
+    whole = "ჩანაწერი და ჩანაწერი, ჩანაწერი."
+    assert last("ჩანაწე-რი მოყვანილია", whole) == "ჩანაწერი მოყვანილია"
+    assert last("ჩანაწე-რი მოყვანილია") == "ჩანაწე-რი მოყვანილია"  # no evidence
+    assert last("წვე-ნი, წვე-ნი!", "წვენი წვენი წვენი") == "წვე-ნი, წვე-ნი!"  # drawn out in a song
+    assert last("თვალ-ყურს", "თვალყურს თვალყურს თვალყურს ყურს") == "თვალ-ყურს"
+    assert last("ალთა-ბალთა", "ალთაბალთა ალთაბალთა ალთაბალთა") == "ალთა-ბალთა"
+    assert last("ალთა-ბალთას", "ალთაბალთას ალთაბალთას ალთაბალთას") == "ალთა-ბალთას"
+    assert last("მთელი ძალ_ღონით", "ძალ-ღონით") == "მთელი ძალ-ღონით"
