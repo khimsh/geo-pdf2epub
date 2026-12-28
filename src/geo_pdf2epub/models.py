@@ -6,8 +6,10 @@ Nothing here touches files, so each stage is easy to test.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 
@@ -34,6 +36,9 @@ class RawLine:
     font: str
     bold: bool = False
     italic: bool = False
+    # Numbers printed raised (superscript) in this line: footnote markers,
+    # whatever the spacing around them.
+    raised: tuple[str, ...] = ()
 
     @property
     def width(self) -> float:
@@ -60,6 +65,10 @@ class ParagraphKind(StrEnum):
     # verse lines split by "\n"; and a stage direction.
     SPEECH = "speech"
     STAGE = "stage"
+    # Pages laid out in columns and boxes (regions.py): the text of a picture,
+    # and a table, its rows split by "\n" and cells by "\t".
+    CAPTION = "caption"
+    TABLE = "table"
 
     @property
     def quoted(self) -> bool:
@@ -73,6 +82,7 @@ class Paragraph:
     kind: ParagraphKind = ParagraphKind.TEXT
     font_size: float = 0.0  # of its first line; tells heading levels apart
     y0: float = 0.0  # top of its first line; places pictures between paragraphs
+    box: int = 0  # paragraphs in one framed box share a number; 0: in no box
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +108,7 @@ class PageImage:
     ext: str = "jpg"  # "jpg" or "png"
     scale: float = 1.0  # shown width as a share of the text width
     side: str = ""  # "left"/"right" when text runs beside it (images.py)
+    needed: bool = False  # it stands for text (loose.py): kept however small
 
     @property
     def width(self) -> float:
@@ -108,8 +119,35 @@ class PageImage:
         return self.y1 - self.y0
 
     @property
+    def box(self) -> Box:
+        return self.x0, self.y0, self.x1, self.y1
+
+    @property
     def name(self) -> str:
         return f"images/image_{self.key:04}.{self.ext}"
+
+
+Box = tuple[float, float, float, float]  # x0, y0, x1, y1 in PDF points
+
+
+@dataclass(frozen=True, slots=True)
+class Grid:
+    """A table drawn with lines. `rows` is None when cells are merged or hold
+    something other than text: it can only be shown as a picture."""
+
+    box: Box
+    rows: tuple[tuple[str, ...], ...] | None
+
+
+@dataclass(frozen=True, slots=True)
+class PageShapes:
+    """What is drawn on a page besides text (extract.page_shapes)."""
+
+    width: float
+    height: float
+    pictures: tuple[Box, ...] = ()  # photographs and drawings
+    frames: tuple[Box, ...] = ()  # boxes and coloured panels
+    grids: tuple[Grid, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,6 +209,34 @@ IMAGE_REF = re.compile(f"{_IMG_OPEN}(\\d+){_IMG_CLOSE}")
 
 def image_ref(key: int) -> str:
     return f"{_IMG_OPEN}{key}{_IMG_CLOSE}"
+
+
+# A formula shown as a small picture (formulas.py): one character for each, from
+# a private plane, so that it goes through every stage like a letter would.
+FORMULA = re.compile("[\U000F0000-\U000FFFFD]")
+
+
+def formula_char(number: int) -> str:
+    return chr(0xF0000 + number)
+
+
+@dataclass(frozen=True, slots=True)
+class Formula:
+    page: int
+    box: Box
+    baseline: float
+    size: float  # of its type, in points
+    reading: str  # in one line, for screen readers and contents
+    data: bytes = field(default=b"", repr=False)  # PNG
+
+    @property
+    def name(self) -> str:
+        return f"images/formula_{hashlib.sha1(self.data).hexdigest()[:16]}.png"
+
+
+def read_out(text: str, formulas: Sequence[Formula]) -> str:
+    """Text with its formulas in words, where a picture can't be shown."""
+    return FORMULA.sub(lambda m: f" {formulas[ord(m[0]) - 0xF0000].reading} ", text)
 
 
 # Inline bold/italic from the PDF, kept in the text as private-use markers
@@ -268,4 +334,6 @@ def lines_to_json(lines: list[RawLine]) -> str:
 
 
 def lines_from_json(data: str) -> list[RawLine]:
-    return [RawLine(**item) for item in json.loads(data)]
+    return [
+        RawLine(**{**item, "raised": tuple(item.get("raised", ()))}) for item in json.loads(data)
+    ]

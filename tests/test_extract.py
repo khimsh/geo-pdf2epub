@@ -5,8 +5,8 @@ import re
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
-from geo_pdf2epub.extract import extract_lines, normalize_text, render_page_jpeg
-from geo_pdf2epub.models import lines_from_json, lines_to_json
+from geo_pdf2epub.extract import drop_hidden, extract_lines, normalize_text, render_page_jpeg
+from geo_pdf2epub.models import RawLine, lines_from_json, lines_to_json
 
 
 def test_lines_snapshot(sample_pdf: bytes, snapshot: SnapshotAssertion) -> None:
@@ -210,3 +210,17 @@ def test_picture_size_keeps_clear_of_real_sizes() -> None:
     out = own_size([ln(12.0), ln(18.0), ln(17.9, PICTURE_FONT), ln(17.9, PICTURE_FONT)])
     pictured = {o.font_size for o in out if o.font == PICTURE_FONT}
     assert len(pictured) == 1 and abs(pictured.pop() - 18.0) >= 0.5
+
+
+def test_a_title_printed_over_another_hides_it() -> None:
+    old = RawLine(0, "1. თემის დასახელება", 65, 10, 262, 31, 17, "f")
+    new = RawLine(0, "4. დამრგვალება", 65, 9.5, 230, 30, 17, "f")
+    below = RawLine(0, "ჩვეულებრივი ტექსტი", 65, 60, 230, 72, 12, "f")
+    assert drop_hidden([new, old, below], [12, 7, 13]) == [new, below]
+    # Pieces of a formula overlap, but aren't one over the other.
+    root, inner = RawLine(0, "( )", 65, 60, 90, 80, 14, "s"), RawLine(0, "x+1", 70, 62, 85, 74, 11, "f")
+    assert drop_hidden([root, inner], [1, 2]) == [root, inner]
+
+
+def test_unmapped_dots_before_a_page_number_are_a_leader() -> None:
+    assert normalize_text("თვისებები\x08\ufffd\ufffd\ufffd\ufffd\ufffd14") == "თვისებები ... 14"

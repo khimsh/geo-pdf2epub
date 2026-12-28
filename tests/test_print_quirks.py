@@ -22,6 +22,20 @@ def test_kolkheti_text_becomes_unicode() -> None:
     assert table_for("AcadNusx") is not None and to_unicode("salome", "AcadNusx") == "სალომე"
 
 
+def test_latin_key_fonts_become_unicode() -> None:
+    assert to_unicode("ra aris Zala?", "ABCDEF+Kolhety-Normal-New") == "რა არის ძალა?"
+    assert to_unicode("`teqnikuri universiteti~", "LitNusx") == "„ტექნიკური უნივერსიტეტი“"
+    assert to_unicode("winasityvaoba", "GEODumbaNusx") == "წინასიტყვაობა"
+    assert to_unicode("$24 (##18.3) XV-XVI", "AcadNusx") == "§24 (№№18.3) XV-XVI"
+    assert to_unicode("Aaqedan normebiTYgan", "AcadNusx") == "აქედან ნორმებით გან"  # slips
+
+
+def test_dumba_is_shifted_by_one() -> None:
+    assert to_unicode("hfpnfusjvmj!qsphsftjb/", "DumbaNusx") == "გეომეტრიული პროგრესია."
+    assert to_unicode(")$$2/9.2/29*;", "ABCDEF+DumbaNusx") == "(№№1.8-1.18):"
+    assert to_unicode("hbotb{Swsfcb", "DumbaMtavr") == "განსაზღვრება"
+
+
 def test_overprinted_line_is_kept_once_and_bold() -> None:
     header = "„შვიდი მნათობი“, №2"
     lines = [row(0, 45.6, header, x0=56.3), row(0, 45.6, header, x0=56.0), row(0, 45.4, header, x0=56.2),

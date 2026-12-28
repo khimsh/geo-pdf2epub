@@ -213,3 +213,12 @@ def test_scenes_nest_under_their_act() -> None:
         ("მოქმედება მესამე", 1, 0),
         ("სურათი I", 2, 1),
     ]
+
+
+def test_lettered_exercises_are_not_a_play() -> None:
+    book = Book(36, 386, 16, 11)
+    for _ in range(30):
+        for letter in "აბგ":
+            book.add(f"{letter}. 12 + 7 = 19;", x0=36)
+    paras, _ = build_paragraphs(book.lines)
+    assert not any(p.kind in (ParagraphKind.SPEECH, ParagraphKind.STAGE) for p in paras)

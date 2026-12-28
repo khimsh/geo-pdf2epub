@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 import re
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 from html import escape
 
@@ -16,6 +16,7 @@ from .models import (
     BOLD_OFF,
     BOLD_ON,
     FOOTNOTE_REF,
+    FORMULA,
     IMAGE_REF,
     ITALIC_OFF,
     ITALIC_ON,
@@ -26,6 +27,7 @@ from .models import (
     STYLE_MARK,
     Chapter,
     Footnote,
+    Formula,
     PageImage,
     ParagraphKind,
     plain,
@@ -62,6 +64,12 @@ p.stage { text-indent: 0; font-style: italic; margin: 0.6em 0 0.6em 1.5em; }
 img.float-left { float: left; margin: 0.2em 0.8em 0.2em 0; }
 img.float-right { float: right; margin: 0.2em 0 0.2em 0.8em; }
 figure.image { margin: 1em 0; text-align: center; page-break-inside: avoid; break-inside: avoid; }
+p.formula { text-indent: 0; text-align: center; margin: 0.5em 0; }
+p.caption { text-indent: 0; text-align: center; font-size: 0.85em; margin: 0 0 1em; }
+aside.box { border: 1px solid #999; border-radius: 0.4em; padding: 0.5em 0.8em; margin: 1em 0; }
+aside.box p { text-indent: 0; margin: 0.3em 0; }
+table { border-collapse: collapse; margin: 1em auto; font-size: 0.85em; }
+td { border: 1px solid #999; padding: 0.2em 0.5em; text-align: center; }
 figure.image img { max-width: 100%; max-height: 95vh; height: auto; object-fit: contain; }
 """
 
@@ -115,6 +123,7 @@ def build_epub(
     cover_jpeg: bytes | None = None,
     images: list[PageImage] | None = None,
     title_page: bool = False,
+    formulas: Sequence[Formula] | None = None,
 ) -> bytes:
     meta = meta or Metadata(title=title)
     book = epub.EpubBook()
@@ -144,7 +153,7 @@ def build_epub(
             book.add_metadata("DC", field, value)
     if cover_jpeg:
         book.set_cover("cover.jpg", cover_jpeg)
-    for prop, value in accessibility(has_images=bool(images)):
+    for prop, value in accessibility(has_images=bool(images or formulas)):
         book.add_metadata(None, "meta", value, {"property": prop})
 
     scales: dict[str, float] = {}
@@ -154,6 +163,16 @@ def build_epub(
             epub.EpubImage(uid=f"image{img.key}", file_name=img.name, media_type=media, content=img.data)
         )
         scales[img.name] = img.scale
+
+    formulas = formulas or []
+    shown = {
+        ord(c) - 0xF0000 for ch in chapters
+        for t in (ch.heading, *(p.text for p in ch.paragraphs), *(fn.text for fn in ch.footnotes))
+        for c in FORMULA.findall(t or "")
+    }
+    for name, data in {formulas[n].name: formulas[n].data for n in sorted(shown)}.items():
+        uid = name.rsplit("/", 1)[-1].removesuffix(".png")
+        book.add_item(epub.EpubImage(uid=uid, file_name=name, media_type="image/png", content=data))
 
     style = epub.EpubItem(
         uid="style", file_name="style.css", media_type="text/css", content=_CSS
@@ -200,6 +219,7 @@ def build_epub(
             above=above.get(file, []),
             floats={img.key: img for img in images or [] if img.side},
         )
+        item.content = _with_formulas(item.content, formulas)
         item.add_item(style)
         book.add_item(item)
         items.append(item)
@@ -209,7 +229,7 @@ def build_epub(
             uid="notes", title=NOTES_TITLE, file_name=NOTES_FILE, lang=meta.language
         )
         ordered = sorted(by_id.values(), key=lambda fn: numbers[fn.id])
-        notes.content = _notes_html(ordered, numbers, sources)
+        notes.content = _with_formulas(_notes_html(ordered, numbers, sources), formulas)
         notes.add_item(style)
         book.add_item(notes)
         items.append(notes)
@@ -232,6 +252,20 @@ def build_epub(
     buffer = io.BytesIO()
     epub.write_epub(buffer, book)
     return compress(buffer.getvalue())
+
+
+def _with_formulas(html: str, formulas: Sequence[Formula]) -> str:
+    """Formulas as pictures that grow with the type and stand on its line."""
+
+    def picture(m: re.Match[str]) -> str:
+        f = formulas[ord(m[0]) - 0xF0000]
+        height, below = f.box[3] - f.box[1] + 0.6, f.box[3] + 0.3 - f.baseline
+        return (
+            f'<img class="formula" src="{f.name}" alt="{escape(f.reading, quote=True)}" '
+            f'style="height: {height / f.size:.2f}em; vertical-align: {-below / f.size:.2f}em"/>'
+        )
+
+    return FORMULA.sub(picture, html)
 
 
 # Image formats that are compressed already: deflating them gains nothing.
@@ -486,7 +520,17 @@ def _chapter_html(
     if not (starts_with_heading or continued):
         parts.append(f"<h1>{title(chapter)}</h1>")
     in_quote = False
+    box = 0
     for paragraph in chapter.paragraphs:
+        if paragraph.box != box:
+            if in_quote:
+                parts.append("</blockquote>")
+                in_quote = False
+            if box:
+                parts.append("</aside>")
+            if paragraph.box:
+                parts.append('<aside class="box">')
+            box = paragraph.box
         if paragraph.kind.quoted != in_quote:
             in_quote = paragraph.kind.quoted
             parts.append('<blockquote class="epigraph">' if in_quote else "</blockquote>")
@@ -518,8 +562,20 @@ def _chapter_html(
                 parts.append(f'<p class="speech">{lines}</p>')
             case ParagraphKind.STAGE:
                 parts.append(f'<p class="stage">{inline(paragraph.text)}</p>')
+            case ParagraphKind.CAPTION:
+                parts.append(f'<p class="caption">{inline(paragraph.text)}</p>')
+            case ParagraphKind.TABLE:
+                rows = "".join(
+                    "<tr>" + "".join(f"<td>{inline(c)}</td>" for c in row.split("\t")) + "</tr>"
+                    for row in paragraph.text.split("\n")
+                )
+                parts.append(f"<table>{rows}</table>")
             case ParagraphKind.TEXT:
-                parts.append(f"<p>{inline(paragraph.text)}</p>")
+                alone = FORMULA.search(paragraph.text) and not re.search(r"[^\W\d]", plain(paragraph.text))
+                opening = '<p class="formula">' if alone else "<p>"
+                parts.append(f"{opening}{inline(paragraph.text)}</p>")
     if in_quote:
         parts.append("</blockquote>")
+    if box:
+        parts.append("</aside>")
     return "\n".join(parts)

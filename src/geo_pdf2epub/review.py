@@ -49,6 +49,7 @@ class _Spot:
 _REMOVED = {
     "clean.edge",
     "clean.page_numbers",
+    "clean.tab",
     "titlepage.replaced",
     "image.small",
     "image.repeated",
@@ -60,11 +61,17 @@ _NO_EPUB_SPOT = {
     "chapters.none",
     "chapter.by_size",
     "heading.in_opening",
+    "contents.not_found",
+    "heading.no_words",
     "bookmark.not_found",
     "bookmarks",
+    "contents",
+    "dictionary",
+    "chapter.too_many",
     "play.detected",
     "footnote.linked",
     "legacy.fonts",
+    "legacy.unknown",
     "para.ragged",
 }
 
@@ -73,12 +80,17 @@ _NO_EPUB_SPOT = {
 _BOOK_WIDE = {
     "text.font_table",
     "bookmarks",
+    "contents",
+    "dictionary",
+    "chapter.too_many",
     "footnote.linked",
     "chapters.none",
     "para.ragged",
     "play.detected",
     "legacy.fonts",
+    "legacy.unknown",
     "clean.page_numbers",
+    "clean.tab",
 }
 
 

@@ -131,6 +131,32 @@ MESSAGES: dict[str, dict[Lang, Template]] = {
         "en": "bookmarked chapter title not found on its page: ignored",
         "ka": "სანიშნის სათაური თავის გვერდზე ვერ მოიძებნა: უგულებელყოფილია",
     },
+    "contents": {
+        "en": "chapters taken from the printed table of contents: {used} of {total} found "
+        "(the list itself is left out)",
+        "ka": "თავები აღებულია წიგნის სარჩევიდან: ნაპოვნია {used}, სულ {total} "
+        "(თავად სია გამოტოვებულია)",
+    },
+    "contents.not_found": {
+        "en": "listed in the printed table of contents, but not found in the text",
+        "ka": "წიგნის სარჩევშია, მაგრამ ტექსტში ვერ მოიძებნა",
+    },
+    "dictionary": {
+        "en": "dictionary: {n} letters became chapters",
+        "ka": "ლექსიკონი: თავებად იქცა {n} ასო",
+    },
+    "chapter.label": {
+        "en": "not a chapter: the same heading comes {n} times",
+        "ka": "თავი არ არის: ეს სათაური {n}-ჯერ მეორდება",
+    },
+    "heading.no_words": {
+        "en": "{n} large lines without words (formulas, signs) are not headings",
+        "ka": "{n} დიდი სტრიქონი უსიტყვოდ (ფორმულა, ნიშნები): სათაური არ არის",
+    },
+    "chapter.too_many": {
+        "en": "{n} headings of one size make chapters too short to be real: left as headings",
+        "ka": "{n} ერთი ზომის სათაური ზედმეტად მოკლე თავებს ქმნის: დარჩა ქვესათაურებად",
+    },
     "chapter.by_size": {
         "en": "chapter: same size as other chapter headings ({size}pt)",
         "ka": "თავი: იმავე ზომისაა, რაც სხვა თავების სათაურები ({size}pt)",
@@ -179,6 +205,10 @@ MESSAGES: dict[str, dict[Lang, Template]] = {
         "en": "smaller than {size}pt: ornaments or lettering, left out",
         "ka": "{size}pt-ზე პატარაა: მორთულობა ან ასოები, გამოტოვებულია",
     },
+    "image.spot": {
+        "en": "kept as printed, as a picture: small diagrams, signs or numbers set out in space",
+        "ka": "სურათად დატოვებულია ისე, როგორც დაბეჭდილია: პატარა ნახაზი, ნიშნები ან გაშლილი რიცხვები",
+    },
     "image.repeated": {
         "en": "picture on {n} pages: page decoration, left out",
         "ka": "სურათი {n} გვერდზეა: გვერდის მორთულობა, გამოტოვებულია",
@@ -200,6 +230,20 @@ MESSAGES: dict[str, dict[Lang, Template]] = {
     },
     "metadata": {"en": _metadata("en"), "ka": _metadata("ka")},
     "clean.edge": {"en": _side("en"), "ka": _side("ka")},
+    "regions": {
+        "en": "pages laid out in columns and boxes: read piece by piece "
+        "({pictures} pictures, {tables} tables, {frames} boxes)",
+        "ka": "გვერდები სვეტებად და ჩარჩოებად არის აწყობილი: ტექსტი ნაწილ-ნაწილ წავიკითხე "
+        "({pictures} სურათი, {tables} ცხრილი, {frames} ჩარჩო)",
+    },
+    "formulas": {
+        "en": "{n} formulas (fractions, roots, powers) kept as small pictures in the text",
+        "ka": "{n} ფორმულა (წილადი, ფესვი, ხარისხი) ტექსტში პატარა სურათად დარჩა",
+    },
+    "clean.tab": {
+        "en": "dropped a tab in the side margin ({n}x)",
+        "ka": "მოშორდა გვერდის კიდეზე დაბეჭდილი ჩანართი ({n}-ჯერ)",
+    },
     "clean.page_numbers": {
         "en": "dropped {n} page numbers",
         "ka": "მოშორდა {n} გვერდის ნომერი",
@@ -278,6 +322,12 @@ MESSAGES: dict[str, dict[Lang, Template]] = {
         "en": "pre-Unicode Georgian font: text translated to Unicode",
         "ka": "ძველი (Unicode-მდელი) ქართული შრიფტი: ტექსტი Unicode-ში გადავიდა",
     },
+    "legacy.unknown": {
+        "en": "old Georgian font this program doesn't know ({fonts}): its text stayed in the wrong letters "
+        "and can't be read",
+        "ka": "ძველი ქართული შრიფტი, რომელსაც პროგრამა არ იცნობს ({fonts}): ტექსტი სხვა ასოებით დარჩა "
+        "და არ იკითხება",
+    },
     "play.detected": {
         "en": lambda p: f"play: {p['speeches']} speeches by {p['speakers']} speakers, "
         + ("speaker on a line of its own" if p["style"] == "own" else "speaker opening the speech"),
@@ -294,6 +344,7 @@ MESSAGES: dict[str, dict[Lang, Template]] = {
 CONTEXTS: dict[str, dict[Lang, Template]] = {
     "bookmarks": {"en": "{total} bookmarks", "ka": "{total} სანიშნე"},
     "image.small": {"en": "{count} picture(s)", "ka": "{count} სურათი"},
+    "image.spot": {"en": "{count} place(s)", "ka": "{count} ადგილი"},
     "para.ragged": {
         "en": "ragged-right text, no indents",
         "ka": "მარჯვნივ გაუსწორებელი ტექსტი, შეწევის გარეშე",

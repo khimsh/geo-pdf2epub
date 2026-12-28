@@ -1,4 +1,4 @@
-"""Convert every PDF in samples/ and compare with the last accepted results.
+"""Convert every PDF in samples/ (subfolders too) and compare with the last accepted results.
 
     uv run python scripts/check_samples.py            # check
     uv run python scripts/check_samples.py --update   # accept the current results
@@ -35,6 +35,7 @@ from geo_pdf2epub.models import (
     BOLD_OFF,
     BOLD_ON,
     FOOTNOTE_REF,
+    FORMULA,
     IMAGE_REF,
     ITALIC_OFF,
     ITALIC_ON,
@@ -58,7 +59,7 @@ _SHOW = str.maketrans(
 def readable(text: str) -> str:
     """Paragraph text with **bold**, _italic_, {spaced} and [^n] footnote markers."""
     text = IMAGE_REF.sub(r"[image \1] ", FOOTNOTE_REF.sub(r"[^\1]", text))
-    return text.translate(_SHOW).replace("\n", " / ")
+    return text.translate(_SHOW).replace("\n", " / ").replace("\t", " | ")
 
 
 def text_dump(result: Result) -> list[str]:
@@ -68,9 +69,11 @@ def text_dump(result: Result) -> list[str]:
         out.append(f"# {chapter.title}")
         for p in chapter.paragraphs:
             kind = "" if p.kind == ParagraphKind.TEXT else f"[{p.kind.value}] "
-            out.append(f"{kind}{readable(p.text)}")
+            out.append(f"{'│ ' if p.box else ''}{kind}{readable(p.text)}")
         for fn in chapter.footnotes:
             out.append(f"[^{fn.id}] ({fn.label}) {readable(fn.text)}")
+    if result.formulas:
+        out = [FORMULA.sub(lambda m: f"⟦{result.formulas[ord(m[0]) - 0xF0000].reading}⟧", line) for line in out]
     return out
 
 
@@ -98,6 +101,7 @@ def stats(result: Result, epubcheck: str | None) -> dict[str, Any]:
         "files": len(files),
         "largest file (KB)": round(max(files.values(), default=0) / 1024),
         "pictures": len(pictures),
+        **({"formulas": len(result.formulas)} if result.formulas else {}),
         "pictures (KB)": round(sum(pictures) / 1024),
         "notes": dict(sorted(notes.items())),
         "hyphens kept": sum(1 for d in hyphen if d.startswith("kept")),
@@ -160,7 +164,7 @@ def main() -> int:
     parser.add_argument("books", nargs="*", help="only books whose file name contains this")
     args = parser.parse_args()
 
-    pdfs = sorted(SAMPLES.glob("*.pdf"))
+    pdfs = sorted(SAMPLES.rglob("*.pdf"))
     if args.books:
         pdfs = [p for p in pdfs if any(b in p.name for b in args.books)]
     if not pdfs:
