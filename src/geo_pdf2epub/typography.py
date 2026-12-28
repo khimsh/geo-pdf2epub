@@ -70,6 +70,13 @@ _UNDERSCORED = re.compile(r"(?<![\w-])([ა-ჰ]+)_([ა-ჰ]+)(?![\w-])")
 _WORD = re.compile(r"(?<![\w-])[ა-ჰ]+(?:-[ა-ჰ]+)*(?![\w-])")
 # The book writes the word whole at least this many times.
 MIN_WHOLE = 3
+# A dash typed for the hyphen of a split word, at a line's end or left inside
+# one: "თვა– ლისმომჭრელი". A real dash can be glued to its word just so.
+_DASH_SPLIT = re.compile(
+    rf"(?<![\w-])([ა-ჰ]{{2,}})({_M})[–—‒]({_M}) +({_M})([ა-ჰ]{{2,}})(?![\w-])"
+)
+# A book with this many proven splits of the kind has the habit.
+MIN_DASH_SPLITS = 3
 
 _STYLE = re.compile(f"[{STYLE_CHARS}]")
 # Before an opening quote: start, space, bracket or dash.
@@ -130,8 +137,25 @@ def _quotes(text: str, page: int, fixed: _Count, unsure: _Count) -> str:
 
 @dataclass(slots=True)
 class _Fixer:
-    words: Counter[str] = field(default_factory=Counter)  # the book's, for `_whole`
+    words: Counter[str] = field(default_factory=Counter)  # the book's
     counts: dict[str, _Count] = field(default_factory=dict)
+    dash_splits: set[tuple[str, str]] = field(default_factory=set)  # for `_dash_split`
+
+    def learn(self, texts: list[str]) -> None:
+        """Count the book's words, and find the dashes that split one.
+
+        The first part must be no word of its own anywhere else. The joined
+        word, seen elsewhere, proves the split; in a book that has several
+        proven ones the first part is enough.
+        """
+        texts = [plain(t) for t in texts]
+        for text in texts:
+            self.words.update(_WORD.findall(text))
+        pairs = [(m[1], m[5]) for text in texts for m in _DASH_SPLIT.finditer(text)]
+        glued = Counter(x for x, _ in pairs)
+        broken = [(x, y) for x, y in pairs if self.words[x] <= glued[x] and y not in PARTICLES]
+        proven = [(x, y) for x, y in broken if self.words[x + y]]
+        self.dash_splits = set(broken if len(proven) >= MIN_DASH_SPLITS else proven)
 
     def count(self, key: str) -> _Count:
         return self.counts.setdefault(key, _Count())
@@ -140,6 +164,7 @@ class _Fixer:
         for pattern, repl in _BOLD_EDGES:
             text = pattern.sub(repl, text)
         text = self._compounds(text, page)
+        text = self._dash_split(text, page)
         for key, pattern, repl in _RULES:
             text = self._sub(key, pattern, repl, text, page)
         text = self._whole(text, page)
@@ -156,6 +181,19 @@ class _Fixer:
             return word
 
         return _UNDERSCORED.sub(one, text)
+
+    def _dash_split(self, text: str, page: int) -> str:
+        """With words split by a dash joined: "თვა– ლისმომჭრელი"; and with a
+        hyphen for the dash before a particle: "დაბრუნდი– მეთქი"."""
+        def one(m: re.Match[str]) -> str:
+            x, y = m[1], m[5]
+            if y not in PARTICLES and (x, y) not in self.dash_splits:
+                return m[0]
+            hyphen = "-" if y in PARTICLES else ""
+            self.count("typo.dash_split").add(page, plain(m[0]), f"{x}{hyphen}{y}")
+            return f"{x}{m[2]}{hyphen}{m[3]}{m[4]}{y}"
+
+        return _DASH_SPLIT.sub(one, text)
 
     def _whole(self, text: str, page: int) -> str:
         """Without a hyphen left inside a word: it's seen so only once, whole
@@ -208,8 +246,7 @@ def fix(
 ) -> tuple[list[Paragraph], list[Footnote], list[Note]]:
     """Paragraphs and footnotes with typing leftovers fixed, and a note per rule."""
     fixer = _Fixer()
-    for text in [p.text for p in paragraphs if p.kind not in _SKIP] + [fn.text for fn in footnotes]:
-        fixer.words.update(_WORD.findall(plain(text)))
+    fixer.learn([p.text for p in paragraphs if p.kind not in _SKIP] + [fn.text for fn in footnotes])
     for p in paragraphs:
         if p.kind not in _SKIP:
             p.text = fixer.fix(p.text, p.page)

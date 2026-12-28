@@ -128,6 +128,7 @@ def test_word_list_entry_without_hyphen_is_written_as_one() -> None:
     text, note = dehyph().join("მღეროდა ბულ-", "ბულს", page=0)
     assert text == "მღეროდა ბულბულს"
     assert note is not None and note.decision == "joined: 'ბულბულს' is written as one word (compounds.txt)"
+    assert dehyph().join("წამ-", "წამებსა", page=0)[0] == "წამწამებსა"
     # The book's own evidence still wins.
     assert dehyph("ბულ-ბულს ბულ-ბულს").join("ბულ-", "ბულს", page=0)[0] == "ბულ-ბულს"
 
