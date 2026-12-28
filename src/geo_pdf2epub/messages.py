@@ -284,6 +284,14 @@ MESSAGES: dict[str, dict[Lang, Template]] = {
         "en": "{n} × '_' standing for a dash: made '–'",
         "ka": "{n} × „_“ ტირის ნაცვლად: შეიცვალა „–“-ით",
     },
+    "typo.underscore_minus": {
+        "en": "{n} × '_' standing for a minus: made '−'",
+        "ka": "{n} × „_“ მინუსის ნაცვლად: შეიცვალა „−“-ით",
+    },
+    "typo.split_word": {
+        "en": "{n} × hyphen left inside a word the book writes whole elsewhere: removed",
+        "ka": "{n} × სიტყვაში ჩარჩენილი დეფისი (სხვაგან წიგნში სიტყვა ერთად წერია): მოშორდა",
+    },
     "typo.figure_dash": {
         "en": "{n} × figure dash '‒': made '–', which e-reader fonts have",
         "ka": "{n} × „‒“ (figure dash): შეიცვალა „–“-ით, რომელიც წამკითხველების შრიფტებს აქვს",

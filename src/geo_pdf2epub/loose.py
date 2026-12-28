@@ -27,7 +27,9 @@ LABEL_SIZE, LABEL_GAP = 0.85, 3.0
 # A shape on more of the page than this is a backdrop or a box.
 BACKDROP = 0.1
 # A drawing has this many strokes and is this wide (points).
-MIN_STROKES, MIN_WIDTH = 3, 40.0
+MIN_STROKES, MIN_WIDTH, MIN_HEIGHT = 3, 40.0, 15.0
+# A line may run on past the diagram drawn on it by this much.
+STICKS_OUT = 40.0
 # A drawn sign's size, as shares of the type size.
 SIGN_MIN, SIGN_MAX = 0.6, 3.0
 # A spot with more whole lines than this in it is text after all.
@@ -71,6 +73,44 @@ def spots(
         ):
             out.append(whole)
     return _apart(out)
+
+
+def figures(
+    lines: Sequence[RawLine], curved: Sequence[tuple[Box, int]], drawn: Sequence[Box], taken: Sequence[Box]
+) -> list[Box]:
+    """Small diagrams drawn in one go (two circles, a wave over a number
+    line) with their labels. `curved` are the page's shapes with curves and
+    how many strokes each has, `drawn` all its shapes; without a label it may
+    be an ornament."""
+    cores = [
+        b for b, strokes in curved
+        if strokes >= MIN_STROKES and b[2] - b[0] >= MIN_WIDTH and b[3] - b[1] >= MIN_HEIGHT
+        and words_on(b, lines) <= LINE_WORDS and not any(area(overlap(b, t)) > 0 for t in taken)
+    ]
+    boxes = _apart(cores)
+    labels = {i: box_of(ln) for i, ln in enumerate(lines) if _scrap(ln)}
+    text = [box_of(ln) for ln in lines if not _scrap(ln)]
+    labelled: set[int] = set()
+    grown = bool(boxes)
+    while grown:
+        grown = False
+        for k, box in enumerate(boxes):
+            for d in drawn:  # the number line, a fraction's bar
+                if _gap(d, box) <= LABEL_GAP and d[0] >= box[0] - STICKS_OUT and d[2] <= box[2] + STICKS_OUT:
+                    if inside(d, box) < 1 and not any(area(overlap(union(d, box), t)) > 0 for t in text):
+                        box, grown = union(box, d), True
+            for i, at in list(labels.items()):
+                near = min(range(len(boxes)), key=lambda n: _gap(at, boxes[n]))
+                middle = (at[0] + at[2]) / 2
+                if near != k or _gap(at, box) > at[3] - at[1] or not box[0] - 5 <= middle <= box[2] + 5:
+                    continue
+                if any(area(overlap(union(at, box), t)) > 0 for t in text):
+                    continue
+                box, grown = union(box, at), True
+                labelled.add(k)
+                del labels[i]
+            boxes[k] = box
+    return _apart([box for k, box in enumerate(boxes) if k in labelled])
 
 
 def with_labels(picture: Box, lines: Sequence[RawLine]) -> Box:

@@ -29,6 +29,8 @@ from .models import Note, NoteKind, PageImage, Paragraph, ParagraphKind, RawLine
 MIN_SIZE = 40.0
 # The same picture on this many pages is page decoration.
 MAX_REPEATS = 3
+# Lines that end this close together (points) end at one edge.
+EVEN = 3.0
 # This many text lines inside a picture's box: it's a background.
 BACKGROUND_LINES = 2
 # A title is at least this much larger than the text (points); two lines of one
@@ -98,7 +100,8 @@ def close_gaps(
     The first line below a picture moves to one line spacing below the
     line above it, as if the picture weren't there: the space a layout
     leaves around a picture says nothing about scene breaks. A picture with
-    text beside it (wrapped around) leaves no hole, so nothing moves.
+    text beside it (wrapped around) leaves no hole, unless it reaches down
+    past that text; the lines beside it then count as full ones (_widen).
     Returns the lines and each picture with its new position (just below
     the line above it).
     """
@@ -111,10 +114,15 @@ def close_gaps(
     for img in images:
         by_page[img.page].append(img)
     out = list(lines)
+    edges = {  # the text's right edge, on even and odd pages
+        odd: ends[len(ends) * 9 // 10]
+        for odd in (0, 1) if (ends := sorted(ln.x1 for ln in lines if ln.page % 2 == odd))
+    }
     spots: list[tuple[PageImage, float]] = []
     for page, pics in by_page.items():
         idx = [i for i, ln in enumerate(lines) if ln.page == page]
         spot: float | None = None
+        column: list[tuple[PageImage, list[int]]] = []  # pictures on the right, the lines beside
         # `lines` has the original positions, `out` the moved ones.
         for img in sorted(pics, key=lambda im: im.y0):
             above = [i for i in idx if lines[i].y1 <= img.y0 + 1]
@@ -126,6 +134,14 @@ def close_gaps(
                 side = "left" if (img.x0 + img.x1) / 2 < text_mid else "right"
                 # Its position where that line now is (pictures above move text up).
                 spots.append((replace(img, side=side), out[beside[0]].y0))
+                if side == "right":
+                    column.append((img, beside))
+                # It may reach further down than the text beside it.
+                if below and below[0] == beside[-1] + 1:
+                    hole = out[below[0]].y0 - out[beside[-1]].y0 - spacing
+                    if hole > 0 and img.y1 - lines[beside[-1]].y1 > 0.5 * hole:
+                        for i in below:
+                            out[i] = replace(out[i], y0=out[i].y0 - hole, y1=out[i].y1 - hole)
                 continue
             if above and (spot is None or out[above[-1]].y0 > spot):
                 anchor = out[above[-1]].y0
@@ -144,8 +160,25 @@ def close_gaps(
                     out[i] = replace(out[i], y0=out[i].y0 - shift, y1=out[i].y1 - shift)
             spot = anchor + 0.01
             spots.append((img, spot))
+        if column:  # pictures one under another have one column of text beside them
+            _widen(
+                out, sorted({i for _, on in column for i in on}), min(im.x0 for im, _ in column),
+                edges[page % 2],
+            )
     spots.sort(key=lambda s: (s[0].page, s[1]))
     return out, spots
+
+
+def _widen(lines: list[RawLine], beside: list[int], left: float, right: float) -> None:
+    """Move the ends of the lines that wrap around pictures (from `left` on) as
+    far as the text's own edge is from theirs, so that a full line there isn't
+    read as a short one."""
+    wrapped = [i for i in beside if lines[i].x1 <= left + 1]
+    edge = max((lines[i].x1 for i in wrapped), default=0.0)
+    if sum(lines[i].x1 > edge - EVEN for i in wrapped) < 2 or edge > right - EVEN:
+        return  # not wrapped: lines that end where they like
+    for i in wrapped:
+        lines[i] = replace(lines[i], x1=lines[i].x1 + right - edge)
 
 
 def place(

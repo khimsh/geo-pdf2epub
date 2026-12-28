@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 from geo_pdf2epub.models import NoteKind, Paragraph, ParagraphKind, RawLine
 from geo_pdf2epub.paragraphs import build_paragraphs
 
@@ -301,3 +303,31 @@ def test_greeting_and_speech_after_a_mid_sentence_break_start_paragraphs() -> No
         "დიდი მადლობა, დრო რომ დამითმეთ და თქვენს წერილს ვპასუხობ. ასე ვთქვი და",
         "– რას ამბობ? – მკითხა მან და გაიღიმა.",
     ]
+
+
+def _tall_lines() -> Page:
+    page = Page()
+    for n in range(12):
+        page.add(f"აბზაცი {n} იწყება", indent=True).add("და მთავრდება.", short=True)
+    return page
+
+
+def test_a_word_broken_at_a_line_end_goes_on_however_the_next_line_stands() -> None:
+    page = _tall_lines().add("წრეების თანაკვეთა ჯუფდება-", indent=True).add("დობა ეწოდება.", short=True)
+    page.lines[-1] = replace(page.lines[-1], y0=page.lines[-1].y0 + 5)
+    assert build_paragraphs(page.lines)[0][-1].text.endswith("ეწოდება.")
+    assert "ჯუფდება- " not in build_paragraphs(page.lines)[0][-1].text
+
+
+def test_an_exercise_set_in_from_its_number_is_one_paragraph() -> None:
+    page = _tall_lines().add("7.12. მატარებელმა გაიარა გზა.")
+    page.add("რამდენ საათში გაივლის იგი დარჩენილ", indent=True).add("მანძილს?", indent=True, short=True)
+    texts = [p.text for p in build_paragraphs(page.lines)[0]]
+    assert texts[-1] == "7.12. მატარებელმა გაიარა გზა. რამდენ საათში გაივლის იგი დარჩენილ მანძილს?"
+
+
+def test_a_figures_number_beside_the_text_goes_after_the_paragraph() -> None:
+    page = _tall_lines().add("სიმეტრიულია სათავის მიმართ, რადგან", indent=True)
+    page.add("ნახ. 56", short=True).add("იგი კენტი ფუნქციაა.", short=True)
+    texts = [p.text for p in build_paragraphs(page.lines)[0]]
+    assert texts[-2:] == ["სიმეტრიულია სათავის მიმართ, რადგან იგი კენტი ფუნქციაა.", "ნახ. 56"]

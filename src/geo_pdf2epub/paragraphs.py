@@ -12,6 +12,9 @@ from . import plays
 from .hyphens import HYPHENS, Dehyphenator
 from .messages import note
 from .models import (
+    BOLD_OFF,
+    BOLD_ON,
+    FORMULA,
     Note,
     NoteKind,
     Paragraph,
@@ -65,6 +68,16 @@ _SENTENCE_END = re.compile(r"[.!?…»“”\")]\W*$")
 _INTRO_END = re.compile(r":\W*$")
 # A line stopping in mid-sentence: on a word or a comma.
 _MID_SENTENCE = re.compile(r"(?:[^\W_]|,)$")
+# A line ending in a broken word, and one that can go on with it.
+_BROKEN_WORD = re.compile(r"[ა-ჰ][-\u00ad‐]$")
+_WORD_START = re.compile(r"[ა-ჰ]{2}|[ა-ჰ](?![.)])")
+# An exercise's number, its text set in from it: "7.12. 1) იპოვეთ".
+# An exercise's bold number, "4.47."; and an item's, "2)".
+_EXERCISE = re.compile(rf"{BOLD_ON}\d{{1,3}}\.\d{{1,3}}\.{BOLD_OFF}")
+_ITEM = re.compile(r"\d{1,2}\)\s")
+_NUMBERED = re.compile(r"\W*\d{1,3}\s*[.)]")
+# A figure's number under it, or beside the text: "ნახ. 25".
+_CAPTION = re.compile(r"(?:ნახ|სურ)\.?\s*\d+\W*")
 # A line that opens a speech or a quote: a dash, "_" typed for one, a quote mark.
 _SPEECH_START = re.compile(r"[–—‒_\-„«\"“]")
 # A line this share of the text width or longer that stops in mid-sentence
@@ -72,6 +85,8 @@ _SPEECH_START = re.compile(r"[–—‒_\-„«\"“]")
 MID_SENTENCE_WIDTH = 0.4
 # A line ending within this many points of the right margin reaches it.
 AT_MARGIN = 1.0
+# A title run into the first line of its text is at most this much larger.
+RUN_IN_SIZE = 1.5
 # A book with this many short lines stopping in mid-sentence, and this share
 # of all its short lines, was typed with hard line breaks (Shantaram: 99,
 # 1.3%). With fewer, such a line ends a paragraph whose full stop is missing,
@@ -249,6 +264,43 @@ class Layout:
         elif prev.x1 < self.right - AT_MARGIN or self.usual_indent(line):
             return False
         return prev.width >= MID_SENTENCE_WIDTH * (self.right - self.left)
+
+    def runs_on(self, prev: RawLine, line: RawLine, opened: bool, hanging: bool = False) -> bool:
+        """`line` carries on `prev`'s word or sentence, whatever the space
+        between them: a line with a fraction or a tall sign stands further off.
+
+        `prev` ends in a broken word, or it fills the line without ending a
+        sentence and `line` starts at the margin, or both start at the same
+        indent and `prev` isn't its paragraph's first line (`opened`). In the
+        text of an exercise, set in from its number (`hanging`), every full
+        line goes on.
+        """
+        before, after = plain(prev.text).rstrip(), plain(line.text).lstrip()
+        if not _WORD_START.match(after):
+            return False
+        larger = prev.font_size - line.font_size  # a title may open the line in larger type
+        if larger <= -0.5 or larger > RUN_IN_SIZE:
+            return False
+        if larger < 0.5 and _BROKEN_WORD.search(before):
+            return True
+        if before.endswith(",") and self.short(line):
+            return False  # a greeting and its signature, or verse
+        if not self.justified or prev.x1 < self.right - INDENT_MIN:
+            return False
+        if hanging and larger < 0.5:
+            return True
+        if not (_MID_SENTENCE.search(before) or FORMULA.match(before[-1:])):
+            return False
+        if abs(line.x0 - self.left) <= INDENT_MIN:
+            return True
+        return larger < 0.5 and not opened and abs(line.x0 - prev.x0) <= AT_MARGIN
+
+    def under_number(self, prev: RawLine, line: RawLine) -> bool:
+        """`line` is set in from the exercise number that opens `prev`."""
+        return (
+            abs(prev.x0 - self.left) <= INDENT_MIN and self.indented(line)
+            and _NUMBERED.match(plain(prev.text)) is not None
+        )
 
     def usual_indent(self, line: RawLine) -> bool:
         """Starts at the book's usual paragraph indent (within 2 points)."""
@@ -520,6 +572,9 @@ def build_paragraphs(
 
     quote: list[RawLine] = []
     opened = True  # `prev` started its paragraph
+    first_x0 = 0.0  # where its first line starts
+    hanging = False  # in the text of an exercise, set in from its number
+    captions: list[Paragraph] = []  # waiting for the paragraph they stand beside to end
     for i, line in enumerate(lines):
         if i in sources:
             paras.append(
@@ -590,6 +645,11 @@ def build_paragraphs(
             prev = None
             continue
 
+        if _CAPTION.fullmatch(bare) and prev is not None and kind == ParagraphKind.TEXT:
+            if not _SENTENCE_END.search(plain(prev.text)) and paras[-1].kind == ParagraphKind.TEXT:
+                captions.append(Paragraph(text, line.page, kind, font_size=line.font_size, y0=line.y0))
+                continue
+
         new_page = prev is not None and line.page != prev.page
         step = line.y0 - prev.y0 if prev is not None and not new_page else 0.0
         # A wide gap starts a paragraph, and is a scene break after a sentence.
@@ -624,12 +684,29 @@ def build_paragraphs(
             and layout.broken_mid_sentence(prev, line)
             and not (layout.short(prev) and (opened or not short_breaks))
         )
+        hanging = prev is not None and (
+            layout.under_number(prev, line) or (hanging and abs(line.x0 - prev.x0) <= AT_MARGIN)
+        )
+        carries_on = carries_on or (
+            kind == ParagraphKind.TEXT
+            and prev is not None
+            and paras[-1].kind == ParagraphKind.TEXT
+            and layout.runs_on(prev, line, opened, hanging)
+        )
         starts_new = not heading_continues and not carries_on and (
             prev is None
+            or _EXERCISE.match(text) is not None
+            # A dictionary's next word, in bold where the last one started.
+            or (
+                text.startswith(BOLD_ON) and paras[-1].text.startswith(BOLD_ON)
+                and abs(line.x0 - first_x0) <= AT_MARGIN and _SENTENCE_END.search(ending) is not None
+            )
             or gap
             or spaced
             or layout.indented(line)
-            or (not uses_indent and _DIALOGUE.match(bare) is not None)
+            # Dialogue; but not on a line set in deeper than its paragraph's
+            # first, as under a dictionary's word.
+            or (not uses_indent and _DIALOGUE.match(bare) is not None and line.x0 - first_x0 <= INDENT_MIN)
             # Ragged text with indents: the indent marks paragraphs; line ends,
             # which only estimate word widths, would only add false breaks.
             or ((layout.justified or not uses_indent) and layout.paragraph_break(prev, line))
@@ -638,6 +715,10 @@ def build_paragraphs(
         )
         opened = starts_new
         if starts_new:
+            first_x0 = line.x0
+        if starts_new:
+            paras += captions
+            captions = []
             if (
                 new_page
                 and uses_indent
@@ -660,7 +741,10 @@ def build_paragraphs(
             if hyphen_note:
                 notes.append(hyphen_note)
         prev = line
+    paras += captions
     paras.extend(quote_paragraphs(quote, dehyphenator, layout.right))
+
+    paras = _without_false_verse(paras)
 
     if paras and paras[-1].kind == ParagraphKind.SCENE_BREAK:
         paras.pop()
@@ -671,3 +755,18 @@ def build_paragraphs(
     if summary := dehyphenator.summary():
         notes.append(summary)
     return paras, notes
+
+
+_VERSE = (ParagraphKind.POEM, ParagraphKind.VERSE, ParagraphKind.ATTRIBUTION)
+
+
+def _without_false_verse(paras: list[Paragraph]) -> list[Paragraph]:
+    """Short lines with formulas or numbered items are exercises, not verse."""
+    out: list[Paragraph] = []
+    for p in paras:
+        lines = p.text.split("\n")
+        if p.kind in _VERSE and any(FORMULA.search(ln) or _ITEM.match(plain(ln).lstrip()) for ln in lines):
+            out += [replace(p, text=ln, kind=ParagraphKind.TEXT) for ln in lines if ln.strip()]
+        else:
+            out.append(p)
+    return out

@@ -65,6 +65,11 @@ img.float-left { float: left; margin: 0.2em 0.8em 0.2em 0; }
 img.float-right { float: right; margin: 0.2em 0 0.2em 0.8em; }
 figure.image { margin: 1em 0; text-align: center; page-break-inside: avoid; break-inside: avoid; }
 p.formula { text-indent: 0; text-align: center; margin: 0.5em 0; }
+p.maths { text-align: left; margin: 0.5em 0; }
+p.exercise { text-indent: 0; margin: 1.2em 0 0.5em; }
+p.entry { text-indent: -1.2em; margin: 0.6em 0 0 1.2em; }
+p.term { text-indent: 0; margin: 1.2em 0 0.3em; page-break-after: avoid; break-after: avoid; }
+span.item { white-space: nowrap; }
 p.caption { text-indent: 0; text-align: center; font-size: 0.85em; margin: 0 0 1em; }
 aside.box { border: 1px solid #999; border-radius: 0.4em; padding: 0.5em 0.8em; margin: 1em 0; }
 aside.box p { text-indent: 0; margin: 0.3em 0; }
@@ -81,6 +86,8 @@ figure.image img { max-width: 100%; max-height: 95vh; height: auto; object-fit: 
 PART_BYTES = 150_000
 # Prefer cutting at a scene break; past this many bytes, cut at any paragraph.
 PART_BYTES_MAX = 220_000
+# The markup of a formula's picture.
+_FORMULA_BYTES = 200
 
 
 # Where a long chapter may be cut when no scene break comes.
@@ -110,7 +117,7 @@ def split_parts(chapter: Chapter, budget: int = PART_BYTES) -> list[Chapter]:
             parts.append(Chapter(title=chapter.title, heading=chapter.heading))
             size = 0
         parts[-1].paragraphs.append(p)
-        size += len(p.text.encode())
+        size += len(p.text.encode()) + _FORMULA_BYTES * len(FORMULA.findall(p.text))
 
     return parts
 
@@ -208,6 +215,7 @@ def build_epub(
     for fid in by_id:  # a note whose marker was lost still gets listed
         numbers.setdefault(fid, len(numbers) + 1)
     items: list[epub.EpubHtml] = []
+    dictionary = sum(map(_entries, chapters)) >= MIN_ENTRIES
     for part, file, first in files:
         item = epub.EpubHtml(title=part.title, file_name=file, lang=meta.language)
         item.content = _chapter_html(
@@ -218,6 +226,7 @@ def build_epub(
             scales=scales,
             above=above.get(file, []),
             floats={img.key: img for img in images or [] if img.side},
+            entries=dictionary and _entries(part) > 0,
         )
         item.content = _with_formulas(item.content, formulas)
         item.add_item(style)
@@ -254,18 +263,41 @@ def build_epub(
     return compress(buffer.getvalue())
 
 
+# Signs of a formula; one with this many in a short paragraph is mostly formulas.
+_SIGN = re.compile("[=<>≤≥≠±∓∪∩⊂⊄∈⋅⇔⇒]|[\U000F0000-\U000FFFFD]")
+MATHS_SIGNS = 3
+# An exercise's number, "4.47.", often set right against what follows it.
+_EXERCISE = re.compile(rf"({BOLD_ON}\d{{1,3}}\.\d{{1,3}}\.{BOLD_OFF})\s*")
+# A formula with the number before it and the mark after it.
+_ITEM = re.compile(rf"(?:(\d{{1,2}}\))\s*)?({FORMULA.pattern})(?:\s*([;.,](?!\w)))?")
+_ITEM_WIDTH = 18  # em; a wider one has to be free to start a new line
+_NUMBERED = re.compile(r"(?:\d{1,3}\.)*\d{1,3}[.)]")
+
+
+def _is_maths(text: str) -> bool:
+    """Mostly formulas: spread to fill the line, their signs drift apart."""
+    text = plain(text)
+    return (signs := len(_SIGN.findall(text))) >= MATHS_SIGNS and signs * 5 >= len(text.split())
+
+
 def _with_formulas(html: str, formulas: Sequence[Formula]) -> str:
     """Formulas as pictures that grow with the type and stand on its line."""
 
     def picture(m: re.Match[str]) -> str:
-        f = formulas[ord(m[0]) - 0xF0000]
+        f = formulas[ord(m[2]) - 0xF0000]
         height, below = f.box[3] - f.box[1] + 0.6, f.box[3] + 0.3 - f.baseline
-        return (
+        image = (
             f'<img class="formula" src="{f.name}" alt="{escape(f.reading, quote=True)}" '
             f'style="height: {height / f.size:.2f}em; vertical-align: {-below / f.size:.2f}em"/>'
         )
+        number, mark = f"{m[1]}\u00a0" if m[1] else "", m[3] or ""
+        if not number and not mark:
+            return image
+        if (f.box[2] - f.box[0]) / f.size > _ITEM_WIDTH:
+            return f"{m[1] + ' ' if m[1] else ''}{image}{mark}"
+        return f'<span class="item">{number}{image}{mark}</span>'
 
-    return FORMULA.sub(picture, html)
+    return _ITEM.sub(picture, html)
 
 
 # Image formats that are compressed already: deflating them gains nothing.
@@ -467,6 +499,21 @@ def _styled(text: str, render: Callable[[str], str]) -> str:
     return "".join(out)
 
 
+# A word in bold and what it means: "**აგენტ-ი** (აგენტისა) – ..."; or the
+# word alone, its meaning in the paragraphs after it.
+_ENTRY = re.compile(rf"\W?{BOLD_ON}[^\W\d][^{BOLD_OFF}]{{0,80}}{BOLD_OFF}(?=.*\w)", re.DOTALL)
+_TERM = re.compile(rf"\W?{BOLD_ON}[^\W\d][^{BOLD_OFF}]{{0,80}}{BOLD_OFF}\W*(?:{BOLD_ON}[^{BOLD_OFF}]*{BOLD_OFF}\W*)*")
+MIN_TERMS = 5  # in a chapter
+MIN_ENTRIES = 100  # in a book
+
+
+def _entries(chapter: Chapter) -> int:
+    """How many entries a chapter has, if it's mostly entries."""
+    texts = [p.text for p in chapter.paragraphs if p.kind == ParagraphKind.TEXT]
+    found = sum(_ENTRY.match(t) is not None and not _TERM.fullmatch(t) for t in texts)
+    return found if found >= 0.6 * len(texts) else 0
+
+
 def _chapter_html(
     chapter: Chapter,
     file: str,
@@ -475,11 +522,14 @@ def _chapter_html(
     scales: dict[str, float] | None = None,
     above: list[Chapter] | None = None,
     floats: dict[int, PageImage] | None = None,
+    entries: bool = False,
 ) -> str:
     """XHTML body of one file. A `continued` part of a chapter gets no h1.
 
     `scales` gives each picture's width as a share of the text width.
+    `entries`: a dictionary's chapter, with a word to each paragraph.
     """
+    terms = sum(p.kind == ParagraphKind.TEXT and _TERM.fullmatch(p.text) is not None for p in chapter.paragraphs)
     def inline(text: str) -> str:
         """Escape text; footnote tokens become links, style markers <b>/<i>."""
         return _styled(text, links)
@@ -521,7 +571,7 @@ def _chapter_html(
         parts.append(f"<h1>{title(chapter)}</h1>")
     in_quote = False
     box = 0
-    for paragraph in chapter.paragraphs:
+    for paragraph, after in zip(chapter.paragraphs, [*chapter.paragraphs[1:], None]):
         if paragraph.box != box:
             if in_quote:
                 parts.append("</blockquote>")
@@ -546,7 +596,8 @@ def _chapter_html(
             case ParagraphKind.ATTRIBUTION:
                 parts.append(f'<p class="attribution">{inline(paragraph.text)}</p>')
             case ParagraphKind.SCENE_BREAK:
-                parts.append("<hr/>")
+                if not (terms >= MIN_TERMS and after is not None and _TERM.fullmatch(after.text)):
+                    parts.append("<hr/>")  # not the space before a new word
             case ParagraphKind.HEADING:
                 # Headings are bold by CSS; PDF bold on them would double up.
                 # Italics stay: a book's title inside a heading, say.
@@ -571,9 +622,20 @@ def _chapter_html(
                 )
                 parts.append(f"<table>{rows}</table>")
             case ParagraphKind.TEXT:
-                alone = FORMULA.search(paragraph.text) and not re.search(r"[^\W\d]", plain(paragraph.text))
-                opening = '<p class="formula">' if alone else "<p>"
-                parts.append(f"{opening}{inline(paragraph.text)}</p>")
+                bare = plain(paragraph.text).strip()
+                # A formula set out on its own line; not an exercise's: "4.47. 1)".
+                alone = FORMULA.search(bare) and not re.search(r"[^\W\d]", bare) and not _NUMBERED.match(bare)
+                maths = _is_maths(bare) or FORMULA.search(bare) and _NUMBERED.match(bare)
+                text = _EXERCISE.sub(r"\1 ", paragraph.text)
+                named = ["formula"] if alone else ["maths"] if maths else []
+                if _EXERCISE.match(paragraph.text):
+                    named.append("exercise")
+                if terms >= MIN_TERMS and _TERM.fullmatch(paragraph.text):
+                    named.append("term")
+                elif entries and _ENTRY.match(paragraph.text):
+                    named.append("entry")
+                opening = f'<p class="{" ".join(named)}">' if named else "<p>"
+                parts.append(f"{opening}{inline(text)}</p>")
     if in_quote:
         parts.append("</blockquote>")
     if box:

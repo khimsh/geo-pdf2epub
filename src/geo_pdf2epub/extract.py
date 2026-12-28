@@ -73,8 +73,12 @@ _NORMALIZE = str.maketrans(
 _LEADER = re.compile("[\x00-\x08]?\ufffd{4,}")
 
 
+# The room a raised sign takes, before an ending: "60° -იანი".
+_AFTER_RAISED = re.compile(r"(?<=[°⁰¹²³⁴⁵⁶⁷⁸⁹]) (?=-[ა-ჿ]|[,.;])")
+
+
 def normalize_text(text: str) -> str:
-    return _LEADER.sub(" ... ", text.translate(_NORMALIZE))
+    return _AFTER_RAISED.sub("", _LEADER.sub(" ... ", text.translate(_NORMALIZE)))
 
 
 class PdfError(Exception):
@@ -265,7 +269,15 @@ def _page_lines(
     result: list[RawLine] = []
     drawn: list[int] = []  # when each line was drawn, for drop_hidden
     # As they come, blocks are in drawing order; read them top to bottom.
+    # On a page of plain text, bottoms a hair apart are one row's: left to right.
     order = sorted(enumerate(data["blocks"]), key=lambda b: (b[1]["bbox"][3], b[1]["bbox"][0]))
+    rows: list[list[tuple[int, Any]]] = []
+    for entry in order:
+        if found is not None and wide and rows and entry[1]["bbox"][3] - rows[-1][0][1]["bbox"][3] < 0.5:
+            rows[-1].append(entry)
+        else:
+            rows.append([entry])
+    order = [entry for row in rows for entry in sorted(row, key=lambda b: b[1]["bbox"][0])]
     for number, block in order:
         if block.get("type") != 0:  # 0 = text, 1 = image
             continue
@@ -283,13 +295,18 @@ def _page_lines(
     return merge_split_lines(drop_overprints(drop_hidden(result, drawn)))
 
 
-# MathType's font for dots prints them for plain letters.
-_MT_EXTRA = {"K": "…", "L": "⋯", "M": "⋮", "O": "⋱"}
+# MathType's font (also Word's equation editor's) prints signs for plain
+# letters, and for digits the pieces of a brace lying over or under a row.
+_MT_EXTRA = {"K": "…", "L": "⋯", "M": "⋮", "O": "⋱", "U": "∪", "I": "∩", "m": "∓", "o": "°"}
+_MT_EXTRA |= dict.fromkeys("12345678", "")
+
+
+def _is_mt_extra(font: str) -> bool:
+    return _font_name(font).replace("-", "").startswith("MTExtra")
 
 
 def _table(font: str, tables: Mapping[str, dict[str, str]]) -> Mapping[str, str] | None:
-    name = _font_name(font)
-    return _MT_EXTRA if name.replace("-", "").startswith("MTExtra") else tables.get(name)
+    return _MT_EXTRA if _is_mt_extra(font) else tables.get(_font_name(font))
 
 
 def _glyphs(
@@ -305,25 +322,34 @@ def _glyphs(
                 for char in span["chars"]:
                     c = table.get(char["c"], char["c"]) if table else char["c"]
                     c = (fixes or {}).get(_origin(*char["origin"]), c)
+                    if _is_mt_extra(span["font"]) and not char["c"].isspace():
+                        c = _MT_EXTRA.get(char["c"], formulas.UNREAD) or formulas.LYING_BRACE
                     if c:
                         text = _font_name(span["font"]) in tables or "ა" <= c <= "ჿ"
                         out.append(formulas.glyph(char, c, span["size"], text))
     return out
 
 
+# The hook before a root sign's long stroke, as a share of its height.
+_HOOK = 0.32
+
+
 def _roots(page: pymupdf.Page) -> list[Box]:
-    """Drawn root signs: a short slanted stroke running into a level line."""
+    """Drawn root signs: a steep stroke up, and a level line from its top. The
+    hook may be drawn apart, or in one go with a line of something else."""
     out: list[Box] = []
     for d in page.get_cdrawings():
-        lines = [i for i in d.get("items", []) if i[0] == "l"]
-        box: Box = tuple(d["rect"])
-        if len(lines) != len(d.get("items", [])) or not 2 <= len(lines) <= 8 or not 5 < box[3] - box[1] < 60:
-            continue
-        slanted = [i for i in lines if abs(i[1][0] - i[2][0]) > 0.3 and abs(i[1][1] - i[2][1]) > 3]
-        level = [i for i in lines if abs(i[1][1] - i[2][1]) < 0.3 and abs(i[1][0] - i[2][0]) > 3
-                 and abs(i[1][1] - box[1]) < 1.5]
-        if slanted and level and all(max(i[1][0], i[2][0]) < box[0] + 0.7 * (box[2] - box[0]) + 3 for i in slanted):
-            out.append(box)
+        items = d.get("items", [])
+        for up, over in zip(items, items[1:]):
+            if up[0] != "l" or over[0] != "l":
+                continue
+            (ax, ay), (bx, by), (cx, cy), (dx, dy) = up[1], up[2], over[1], over[2]
+            tall = ay - by
+            if (
+                5 < tall < 60 and 0.3 < bx - ax < 0.6 * tall
+                and abs(cx - bx) < 0.5 and abs(cy - by) < 0.5 and abs(dy - cy) < 0.3 and dx - cx > 3
+            ):
+                out.append((ax - _HOOK * min(tall, 12), by, dx, ay))
     return out
 
 
@@ -714,10 +740,16 @@ def split_slanted(
     return parts
 
 
+# The capitals of the old Georgian fonts (AcadMtavr beside AcadNusx) have no
+# bold flag, but are what bold is for: headings, and a dictionary's words.
+_OLD_CAPITALS = re.compile(r"(acad|lit|dumba)mtavr", re.IGNORECASE)
+
+
 def span_style(span: dict[str, Any]) -> tuple[bool, bool]:
     """(bold, italic) of a span, from its flags, its font name or its slant."""
     name = span["font"].lower()
     bold = bool(span["flags"] & _FLAG_BOLD) or any(n in name for n in _BOLD_NAMES)
+    bold = bold or _OLD_CAPITALS.search(name) is not None
     italic = (
         bool(span["flags"] & _FLAG_ITALIC)
         or any(n in name for n in _ITALIC_NAMES)
@@ -933,6 +965,26 @@ def loose_spots(
             p: found for p, on in by_page.items()
             if (found := loose.spots(on, _drawn(doc[p])[0], taken.get(p, ()), tuple(doc[p].rect), title, own[p]))
         }
+
+
+def small_figures(
+    pdf_bytes: bytes, lines: list[RawLine], taken: Mapping[int, Sequence[Box]]
+) -> dict[int, list[Box]]:
+    """Diagrams drawn as one shape, with their labels (loose.figures), by page."""
+    by_page: defaultdict[int, list[RawLine]] = defaultdict(list)
+    for line in lines:
+        by_page[line.page].append(line)
+    out: dict[int, list[Box]] = {}
+    with open_pdf(pdf_bytes) as doc:
+        for p, on in by_page.items():
+            curved = [
+                (tuple(d["rect"]), len(d["items"])) for d in doc[p].get_cdrawings()
+                if any(i[0] == "c" for i in d["items"])
+                and shapes.area(tuple(d["rect"])) < loose.BACKDROP * shapes.area(tuple(doc[p].rect))
+            ]
+            if curved and (found := loose.figures(on, curved, _drawn(doc[p])[0], taken.get(p, ()))):
+                out[p] = found
+    return out
 
 
 def crop_pictures(pdf_bytes: bytes, boxes: list[tuple[int, Box]]) -> list[PageImage]:
