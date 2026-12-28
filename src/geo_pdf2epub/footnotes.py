@@ -36,6 +36,9 @@ _GLUED_START = re.compile(r"\s*(\d{1,3})(?=[^\W\d_]|[(„“\"«])")
 
 # Case endings and postpositions, which may follow a marker without a hyphen.
 _ENDINGS = frozenset("ს ის მა მ ით ად დ ში ზე თან თვის დან იდან ისა ისთვის ები ების ებს".split())
+# An ending printed apart from its word, "schadenfreude5 ს": only those that
+# aren't words themselves ("ის" is), nor an initial ("ს. ჩიტაძე").
+_LOOSE_ENDING = re.compile(rf"([{STYLE_CHARS}]*) +(?=(?:ს|მ|ით|ად|ში|ზე|დან|იდან)(?![\w.]))")
 _LETTERS = re.compile(r"[^\W\d_]+")
 
 
@@ -84,9 +87,12 @@ def _link(text: str, m: re.Match[str], footnote_id: int) -> str:
 
     The marker belongs to the word before it, so a space between them goes.
     A word stuck to its end ("სულიც7მამამისს") gets its space back; a case
-    ending ("schadenfreude5ს") stays, but none can follow a full stop.
+    ending ("schadenfreude5ს") stays, but none can follow a full stop. An
+    ending printed apart ("schadenfreude5 ს") is joined with a hyphen.
     """
     before, after = text[: m.start()].rstrip(), text[m.end() :]
+    if plain(before)[-1:].isalpha():
+        after = _LOOSE_ENDING.sub(r"\1-", after, count=1) if _LOOSE_ENDING.match(after) else after
     word = _LETTERS.match(after)
     ending = word and word.group() in _ENDINGS and plain(before)[-1:].isalpha()
     space = " " if word and not ending else ""

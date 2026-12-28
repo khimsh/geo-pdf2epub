@@ -5,7 +5,7 @@ import zipfile
 from dataclasses import replace
 
 from geo_pdf2epub.footnotes import extract_footnotes
-from geo_pdf2epub.models import FOOTNOTE_REF, NoteKind, RawLine, footnote_ref
+from geo_pdf2epub.models import BOLD_OFF, BOLD_ON, FOOTNOTE_REF, NoteKind, RawLine, footnote_ref
 from geo_pdf2epub.pipeline import convert_lines
 
 BODY_WORDS = "ზღვა ქარი ღამე მთა ტყე ქალაქი ქუჩა სახლი ფანჯარა კარი".split()
@@ -242,6 +242,19 @@ def test_case_ending_after_a_raised_marker_stays_glued() -> None:
     lines = [*raised(0, "ეს Lazyboy4ის იყო", "4"), line(0, 520, "4 სავარძელი.", 9.0)]
     kept, _, _ = extract_footnotes(lines)
     assert kept[-1].text == f"ეს Lazyboy{footnote_ref(1)}ის იყო"
+
+
+def test_case_ending_apart_from_its_marker_gets_a_hyphen() -> None:
+    ref = footnote_ref(1)
+    for text, expected in (
+        (f"{BOLD_ON}schadenfreude5{BOLD_OFF} ს დოზა", f"{BOLD_ON}schadenfreude{ref}{BOLD_OFF}-ს დოზა"),
+        ("სიტყვა5 ის იყო", f"სიტყვა{ref} ის იყო"),
+        ("სიტყვა5 ს. ჩიტაძე", f"სიტყვა{ref} ს. ჩიტაძე"),
+        ("სიტყვა.5 ს დოზა", f"სიტყვა.{ref} ს დოზა"),
+    ):
+        lines = [*raised(0, text, "5"), line(0, 520, "5 გერმანულად.", 9.0)]
+        kept, _, _ = extract_footnotes(lines)
+        assert kept[-1].text == expected
 
 
 def test_footnote_number_glued_to_its_text() -> None:
