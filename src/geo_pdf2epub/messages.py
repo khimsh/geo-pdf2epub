@@ -205,6 +205,10 @@ MESSAGES: dict[str, dict[Lang, Template]] = {
         "en": "smaller than {size}pt: ornaments or lettering, left out",
         "ka": "{size}pt-ზე პატარაა: მორთულობა ან ასოები, გამოტოვებულია",
     },
+    "image.spot": {
+        "en": "kept as printed, as a picture: small diagrams, signs or numbers set out in space",
+        "ka": "სურათად დატოვებულია ისე, როგორც დაბეჭდილია: პატარა ნახაზი, ნიშნები ან გაშლილი რიცხვები",
+    },
     "image.repeated": {
         "en": "picture on {n} pages: page decoration, left out",
         "ka": "სურათი {n} გვერდზეა: გვერდის მორთულობა, გამოტოვებულია",
@@ -340,6 +344,7 @@ MESSAGES: dict[str, dict[Lang, Template]] = {
 CONTEXTS: dict[str, dict[Lang, Template]] = {
     "bookmarks": {"en": "{total} bookmarks", "ka": "{total} სანიშნე"},
     "image.small": {"en": "{count} picture(s)", "ka": "{count} სურათი"},
+    "image.spot": {"en": "{count} place(s)", "ka": "{count} ადგილი"},
     "para.ragged": {
         "en": "ragged-right text, no indents",
         "ka": "მარჯვნივ გაუსწორებელი ტექსტი, შეწევის გარეშე",

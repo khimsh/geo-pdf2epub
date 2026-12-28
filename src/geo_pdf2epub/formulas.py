@@ -8,6 +8,7 @@ single character (models.FORMULA). "x + y = 3" stays text.
 
 from __future__ import annotations
 
+import math
 import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
@@ -20,6 +21,8 @@ from .shapes import union
 
 # Brackets put together from pieces, and signs taller than a letter.
 _TALL = re.compile("[\u239b-\u23b1√∑∏∫]")
+_BRACKET = re.compile(r"[\u239b-\u23b1√∑∏∫()\[\]{}|]")
+_PIECE = re.compile("[\u239b-\u23b1]")
 _GEORGIAN = re.compile("[ა-ჿᲐ-Ჿ]")
 _PUNCTUATION = ".,;:"
 _SIGNS = "-–−+×*·"
@@ -33,6 +36,10 @@ _FILLED = 0.35
 _SMALL = 0.8
 _RAISED = 0.12
 # Pieces of one formula are at most this far apart (share of the type size).
+# A formula this far (share of the size) off the line of the words beside it
+# belongs to that line.
+_LEANING, _BESIDE = 0.35, 2.0
+_MAIN_ROW = 0.7  # most of a formula is on its line
 _GAP = 0.6
 # The same line of text: baselines this close (points).
 _LEVEL = 1.5
@@ -128,6 +135,8 @@ def _around(box: Box, glyphs: Iterable[Glyph]) -> Box:
 def _seeds(glyphs: list[Glyph], bars: Sequence[Box], roots: Sequence[Box]) -> list[_Part]:
     out: list[_Part] = []
     for bar in bars:
+        if any(abs(bar[1] - r[1]) < 1 and abs(bar[2] - r[2]) < 1 and bar[0] > r[0] + 1 for r in roots):
+            continue  # a root sign's own line
         if bar[3] - bar[1] <= _BAR_HEIGHT and _BAR_MIN <= bar[2] - bar[0] <= _BAR_MAX:
             if part := _fraction(bar, glyphs):
                 out.append(part)
@@ -181,6 +190,7 @@ def find(glyphs: list[Glyph], bars: Sequence[Box], roots: Sequence[Box]) -> list
                     grown = True
         parts = _joined(parts)
     for part in parts:
+        _take_words(part, glyphs)
         _trim(part)
     return [p for p in parts if p.glyphs]
 
@@ -197,7 +207,7 @@ def _joined(parts: list[_Part]) -> list[_Part]:
                 shared = min(part.box[3], other.box[3]) - max(part.box[1], other.box[1])
                 least = min(part.box[3] - part.box[1], other.box[3] - other.box[1])
                 same = set(map(id, part.glyphs)) & set(map(id, other.glyphs))
-                if same or (apart <= 0.5 * _GAP * size and shared > 0.4 * least):
+                if same or _one_bracket(part, other) or (apart <= 0.5 * _GAP * size and shared > 0.4 * least):
                     known = set(map(id, part.glyphs))
                     part = _Part(
                         union(part.box, other.box),
@@ -209,6 +219,33 @@ def _joined(parts: list[_Part]) -> list[_Part]:
                     break
         out.append(part)
     return out
+
+
+def _one_bracket(a: _Part, b: _Part) -> bool:
+    """Whether two parts hold pieces of one tall bracket, one over the other."""
+    return any(
+        abs(g.x0 - h.x0) < 1 and max(g.top, h.top) - min(g.bottom, h.bottom) < 1
+        for g in a.glyphs if _PIECE.match(g.c) for h in b.glyphs if _PIECE.match(h.c)
+    )
+
+
+def _take_words(part: _Part, glyphs: list[Glyph]) -> None:
+    """Words between the rows a tall bracket holds ("m, if m > n") belong to it."""
+    if not any(_PIECE.match(g.c) for g in part.glyphs) or len(_rows(part.glyphs)) < 2:
+        return
+    has = set(map(id, part.glyphs))
+    part.glyphs += [
+        g for g in glyphs
+        if id(g) not in has and part.box[0] < g.middle < part.box[2]
+        and part.box[1] < g.base - 0.3 * g.size < part.box[3]
+    ]
+
+
+def _rows(glyphs: Iterable[Glyph]) -> Counter[int]:
+    """How many full-size characters stand on each line."""
+    letters = [g for g in glyphs if not _BRACKET.match(g.c)]
+    size = max((g.size for g in letters), default=0.0)
+    return Counter(round(g.base / _LEVEL) for g in letters if g.size > 0.9 * size)
 
 
 def _trim(part: _Part) -> None:
@@ -223,17 +260,33 @@ def _trim(part: _Part) -> None:
         part.box = (part.box[0], part.box[1], max(max(b[2] for b in rest), last.x0 - 1), part.box[3])
 
 
+def type_size(part: _Part) -> float:
+    """The size of a formula's letters; a tall bracket is set larger."""
+    letters = [g.size for g in part.glyphs if not _BRACKET.match(g.c)]
+    return max(letters or [g.size for g in part.glyphs])
+
+
 def baseline(part: _Part, others: Sequence[Glyph]) -> float:
     """The line of text the formula stands on; `others` are in no formula."""
     inner = set(map(id, part.inner))
-    size = max(g.size for g in part.glyphs)
+    size = type_size(part)
     own = [
         g for g in part.glyphs
-        if id(g) not in inner and g.size > 0.9 * size and not _TALL.match(g.c)
+        if id(g) not in inner and g.size > 0.9 * size and not _BRACKET.match(g.c)
     ]
-    if own:
-        return float(Counter(round(g.base, 1) for g in own).most_common(1)[0][0])
-    if part.bars:
+    rows = _rows(own).most_common(1)
+    # Rows side by side in a tall bracket: the line runs through its middle.
+    several = any(_PIECE.match(g.c) for g in part.glyphs) and rows and rows[0][1] < _MAIN_ROW * len(own)
+    if own and not several:
+        base = float(Counter(round(g.base, 1) for g in own).most_common(1)[0][0])
+        # Set a little higher or lower than the words right beside it: theirs.
+        beside = [
+            (max(part.box[0] - g.x1, g.x0 - part.box[2]), g.base) for g in others
+            if g.size > _SMALL * size and abs(g.base - base) <= _LEANING * size
+        ]
+        gap, line = min(beside, default=(math.inf, base))
+        return line if gap <= _BESIDE * size else base
+    if part.bars and not several:
         bar = max((b for b, _, _ in part.bars), key=lambda b: b[2] - b[0])
         guess = bar[1] + 0.3 * size
     else:
@@ -285,7 +338,7 @@ def replace_in(
             continue
         pieces += _words(line, number, gone)
     for base, part in spots:
-        size = max(g.size for g in part.glyphs)
+        size = type_size(part)
         formula = Formula(page, part.box, base, size, reading(part))
         box = (part.box[0], base - 0.9 * size, part.box[2], base + 0.25 * size)
         char = {"c": name(formula), "bbox": box, "origin": (part.box[0], base)}

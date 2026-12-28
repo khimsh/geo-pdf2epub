@@ -105,6 +105,7 @@ class PageImage:
     ext: str = "jpg"  # "jpg" or "png"
     scale: float = 1.0  # shown width as a share of the text width
     side: str = ""  # "left"/"right" when text runs beside it (images.py)
+    needed: bool = False  # it stands for text (loose.py): kept however small
 
     @property
     def width(self) -> float:

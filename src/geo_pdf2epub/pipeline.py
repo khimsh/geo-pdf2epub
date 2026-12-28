@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
@@ -17,6 +17,7 @@ from . import (
     footnotes,
     formulas as formulas_,
     legacy,
+    loose,
     metadata,
     paragraphs,
     regions,
@@ -97,22 +98,42 @@ def convert(
         shapes.pop(cover_page, None)
     pictures = extract.extract_images(pdf_bytes) if images and shapes is None else []
     formulas: list[Formula] = []
+    spots: dict[int, list[Box]] = {}
     if images and _has_formulas(pdf_bytes, lines, old):
         kept = {line.page for line in lines}
         figures: dict[int, list[Box]] = {}
         if shapes is None:  # graphs and tables with formulas in them, as pictures
+            extract.extract_lines(pdf_bytes, old=old, found=formulas)
             for p, s in extract.page_shapes(pdf_bytes, lines, old=old).items():
-                figures[p] = [*s.pictures, *(g.box for g in s.grids)] if p in kept else []
+                own = [f.box for f in formulas if f.page == p]  # not a figure: a formula's strokes
+                drawings = [b for b in s.pictures if not _mostly(b, own)]
+                figures[p] = [*drawings, *(g.box for g in s.grids)] if p in kept else []
+            formulas = []
+            whole = extract.extract_lines(pdf_bytes, old=old, found=formulas, skip=figures)
+            spots = _spots(pdf_bytes, whole, figures, kept, formulas)
+            for p, found in spots.items():
+                figures[p] += found
+            formulas = []
             pictures = [
                 *(i for i in pictures if not any(shapes_.inside(i.box, b) > 0.5 for b in figures.get(i.page, []))),
                 *extract.crop_pictures(pdf_bytes, [(p, b) for p, bs in figures.items() for b in bs]),
             ]
-            pictures = [i for i in pictures if i.data]
+            pictures = [replace(i, needed=i.box in spots.get(i.page, ())) for i in pictures if i.data]
         lines = extract.extract_lines(
             pdf_bytes, old=old, found=formulas, wide=shapes is None, skip=figures
         )
         lines = [line for line in lines if line.page in kept]
         formulas = extract.crop_formulas(pdf_bytes, formulas)
+    if shapes is not None:
+        known = {p: [*s.pictures, *(g.box for g in s.grids)] for p, s in shapes.items()}
+        spots = _spots(pdf_bytes, lines, known, set(shapes), formulas)
+        for p, found in spots.items():
+            shapes[p] = replace(shapes[p], pictures=(*shapes[p].pictures, *found))
+        on: defaultdict[int, list[RawLine]] = defaultdict(list)
+        for line in lines:
+            on[line.page].append(line)
+        for p, s in shapes.items():
+            shapes[p] = replace(s, pictures=tuple(loose.with_labels(b, on[p]) for b in s.pictures))
     result = convert_lines(
         lines,
         title=title,
@@ -134,6 +155,9 @@ def convert(
             else None
         ),
     )
+    result.notes += [
+        note(p, NoteKind.IMAGE, "image.spot", count=len(found)) for p, found in sorted(spots.items())
+    ]
     if old.tables:
         result.notes.insert(0, note(0, NoteKind.OTHER, "legacy.fonts", ", ".join(old.tables)))
     if old.unknown:
@@ -146,6 +170,20 @@ def convert(
 
 # Pages looked at to tell whether a book is laid out in regions.
 SAMPLE_PAGES = 40
+
+
+def _spots(
+    pdf_bytes: bytes, lines: list[RawLine], taken: dict[int, list[Box]], pages: set[int],
+    formulas: list[Formula],
+) -> dict[int, list[Box]]:
+    lines, _ = clean.remove_page_furniture([ln for ln in lines if ln.page in pages])
+    return extract.loose_spots(pdf_bytes, lines, taken, formulas)
+
+
+def _mostly(box: Box, formulas: list[Box]) -> bool:
+    """Whether formulas fill most of a box."""
+    inside = sum(shapes_.area(shapes_.overlap(f, box)) for f in formulas)
+    return inside > 0.4 * shapes_.area(box)
 
 
 def _without_gaps(paras: list[Paragraph]) -> list[Paragraph]:

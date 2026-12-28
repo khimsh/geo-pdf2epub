@@ -31,6 +31,12 @@ MIN_SIZE = 40.0
 MAX_REPEATS = 3
 # This many text lines inside a picture's box: it's a background.
 BACKGROUND_LINES = 2
+# A title is at least this much larger than the text (points); two lines of one
+# title are at most twice its size apart (paragraphs.py).
+HEADING_SIZE = 1.5
+# Line spacings left for a picture that stands for text (loose.py); less than
+# a scene break.
+NEEDED_ROOM = 1.4
 # Shown at full text width when wider than this share of it.
 FULL_WIDTH = 0.9
 # Wider than this share of the text width, a picture isn't floated beside
@@ -55,7 +61,9 @@ def select(images: list[PageImage], lines: list[RawLine]) -> tuple[list[PageImag
     small: dict[int, int] = defaultdict(int)  # page -> small pictures dropped
     repeated: set[int] = set()
     for img in images:
-        if min(img.width, img.height) < MIN_SIZE:
+        if img.needed:
+            kept.append(img)
+        elif min(img.width, img.height) < MIN_SIZE:
             small[img.page] += 1
         elif len(pages[img.key]) >= MAX_REPEATS:
             if img.key not in repeated:
@@ -98,6 +106,7 @@ def close_gaps(
         b.y0 - a.y0 for a, b in zip(lines, lines[1:]) if a.page == b.page and b.y0 > a.y0
     ]
     spacing = median(gaps) if gaps else 14.0
+    body = median(ln.font_size for ln in lines) if lines else 0.0
     by_page: dict[int, list[PageImage]] = defaultdict(list)
     for img in images:
         by_page[img.page].append(img)
@@ -123,7 +132,13 @@ def close_gaps(
             else:  # page top, or right below the previous picture
                 anchor = spot if spot is not None else img.y0
             if below:
-                target = anchor + spacing
+                # One that stands for text keeps some room: what is above and
+                # below it doesn't belong together.
+                room = spacing
+                if img.needed:
+                    size = lines[below[0]].font_size
+                    room = 2.1 * size if size >= body + HEADING_SIZE else NEEDED_ROOM * spacing
+                target = anchor + room
                 shift = out[below[0]].y0 - target
                 for i in below:
                     out[i] = replace(out[i], y0=out[i].y0 - shift, y1=out[i].y1 - shift)

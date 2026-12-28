@@ -12,7 +12,7 @@ from typing import Any
 
 import pymupdf
 
-from . import formulas, legacy, shapes
+from . import formulas, legacy, loose, shapes
 from .clean import LARGER_NUMBER, body_font_size
 from .images import MIN_SIZE
 from .models import (
@@ -900,6 +900,26 @@ def crop_picture(page: pymupdf.Page, box: Box, key: int) -> PageImage:
     png, jpeg = pix.tobytes("png"), pix.tobytes("jpeg", jpg_quality=85)
     data, ext = (png, "png") if len(png) <= 1.5 * len(jpeg) else (jpeg, "jpg")
     return PageImage(page.number, *box, key=key, data=data, ext=ext)
+
+
+def loose_spots(
+    pdf_bytes: bytes, lines: list[RawLine], taken: Mapping[int, Sequence[Box]],
+    found_formulas: Sequence[Formula] = (),
+) -> dict[int, list[Box]]:
+    """Spots to keep as printed (loose.py), by page; `lines` without page
+    numbers and the like, `taken` the pictures and tables known already."""
+    by_page: defaultdict[int, list[RawLine]] = defaultdict(list)
+    for line in lines:
+        by_page[line.page].append(line)
+    own: defaultdict[int, list[Box]] = defaultdict(list)
+    for f in found_formulas:
+        own[f.page].append(f.box)
+    title = body_font_size(lines) + LARGER_NUMBER if lines else 0.0
+    with open_pdf(pdf_bytes) as doc:
+        return {
+            p: found for p, on in by_page.items()
+            if (found := loose.spots(on, _drawn(doc[p])[0], taken.get(p, ()), tuple(doc[p].rect), title, own[p]))
+        }
 
 
 def crop_pictures(pdf_bytes: bytes, boxes: list[tuple[int, Box]]) -> list[PageImage]:

@@ -245,7 +245,7 @@ def pictures(
         b for b in placed
         if not _is_plate(b, [ln for ln in lines if inside(box_of(ln), b) > 0.5], title_size, page)
     ]
-    groups = _touching([(b, 1) for b in pieces] + [(b, MIN_PIECES) for b in placed if area(b) < limit])
+    groups = touching([(b, 1) for b in pieces] + [(b, MIN_PIECES) for b in placed if area(b) < limit])
     out: list[Box] = []
     for box, count in groups:
         if min(box[2] - box[0], box[3] - box[1]) < MIN_PICTURE or count < MIN_PIECES:
@@ -260,7 +260,7 @@ def pictures(
         if words_on(box, lines) > MAX_WORDS or _is_plate(box, on, title_size, page):
             # Printed over: a background. Photographs on it are still pictures.
             out += [
-                b for b, _ in _touching([(p, 1) for p in placed if inside(p, box) > 0.9 and area(p) < limit])
+                b for b, _ in touching([(p, 1) for p in placed if inside(p, box) > 0.9 and area(p) < limit])
                 if min(b[2] - b[0], b[3] - b[1]) >= MIN_PICTURE and words_on(b, lines) <= MAX_WORDS
                 and not _is_plate(b, [ln for ln in lines if inside(box_of(ln), b) > 0.5], title_size, page)
             ]
@@ -314,7 +314,7 @@ def _worded(line: RawLine) -> bool:
     return sum(c.isalpha() for c in plain(line.text)) >= 3
 
 
-def _touching(items: list[tuple[Box, int]]) -> list[tuple[Box, int]]:
+def touching(items: list[tuple[Box, int]]) -> list[tuple[Box, int]]:
     """Boxes closer than NEAR joined, and how many each is made of."""
     items = sorted(items, key=lambda i: i[0][1])
     out: list[tuple[Box, int]] = []

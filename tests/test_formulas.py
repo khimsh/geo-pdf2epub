@@ -94,3 +94,31 @@ def test_a_formula_in_the_epub_stands_on_the_line_and_can_be_read_out() -> None:
     alone = Chapter("t", [Paragraph(f"1) {formula_char(0)};", 0, ParagraphKind.TEXT)])
     assert '<p class="formula">' in epub._chapter_html(alone, "", {})
     assert read_out(f"ა{formula_char(0)}", [f]) == "ა 1/<2> "
+
+
+def test_the_line_over_a_root_is_no_fraction_bar() -> None:
+    glyphs = [*put("a+b", 60, 95), *put("x+2", 62, 110)]
+    parts = formulas.find(glyphs, ((60, 99, 80, 99.4),), ((55, 99, 80, 112),))
+    assert ["".join(sorted(g.c for g in p.glyphs)) for p in parts] == ["+2x"]
+
+
+def test_a_large_bracket_does_not_move_the_line() -> None:
+    glyphs = [*put("(", 50, 102, size=14), *put("a", 57, 100), *put("2", 62, 96, size=6)]
+    part = formulas.find(glyphs, (), ())[0]
+    assert (formulas.type_size(part), formulas.baseline(part, [])) == (10, 100)
+
+
+def test_a_bracket_over_two_rows_stands_on_the_line_beside_it_with_its_words() -> None:
+    bracket = [*put("\u23a7", 50, 92), *put("\u23a8", 50, 100), *put("\u23a9", 50, 108)]
+    rows = [*put("m,", 57, 94), *put("თუ", 70, 94, words=True), *put("m+n+k-l=0", 57, 108)]
+    label = put("1)", 30, 101, words=True)
+    parts = formulas.find([*label, *bracket, *rows], (), ())
+    assert len(parts) == 1 and all(g in parts[0].glyphs for g in rows)
+    assert formulas.baseline(parts[0], label) == 101
+
+
+def test_a_formula_a_little_off_its_line_stands_on_it() -> None:
+    glyphs = [*put("a", 57, 98), *put("2", 62, 94, size=6)]
+    part = formulas.find(glyphs, (), ())[0]
+    assert formulas.baseline(part, put("1)", 40, 100)) == 100
+    assert formulas.baseline(part, put("1)", 40, 110)) == 98
